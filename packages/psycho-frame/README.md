@@ -60,4 +60,4 @@ pnpm add -D yondren-psycho-frame          # 作为 devDependency，门禁随版�
 
 MIT（见仓库 LICENSE）。
 
-仓库工作流支持 `local` 和 `multica`。配置、在线检查、迁移和回滚见 [仓库工作流](../../docs/workflows.md)。
+仓库工作流支持 `local` 和 `multica`。配置、在线检查、迁移、Docs 知识管理和回滚见 [仓库工作流](../../docs/workflows.md)。

@@ -5,3 +5,5 @@
 - 只改事实不改决策；决策反转必须新记录 + 交叉链接。
 - `Status:` 语法与生命周期一致；`archived/` 保留 `Status: implemented` 并加 `Archived:` 行，归档后冻结。
 - 结构与格式由 `pnpm verify:docs` 门禁校验。
+
+- Multica 的决策正文维护在项目 Docs，PR 在本目录登记必要工程证据及 Docs 链接。

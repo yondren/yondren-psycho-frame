@@ -14,6 +14,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { walkFiles, sanitizeName, isFrameworkRepo } from './init.mjs'
 
+import { knowledgePointer } from './workflow-knowledge.mjs'
 import { mergeCookbookIndex } from './template-merge.mjs'
 
 const templateRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'template')
@@ -168,6 +169,7 @@ export function run({ target = '.', dryRun = false, cwd = process.cwd() }) {
       const local = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf8') : null
       let next = tpl, action = local === null ? '新增' : '更新（备份本地）'
       if (local === tpl) continue
+      if (local !== null && knowledgePointer(local)) { kept.push(destRel); continue }
       if (local !== null) {
         if (rel === 'README.md') { kept.push(destRel); continue }
         if (rel === '.psycho-frame.json' || rel === 'package.json') {

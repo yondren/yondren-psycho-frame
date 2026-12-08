@@ -82,7 +82,7 @@ const USAGE = `psycho-frame ${version} — 见山处（Yondren）精神力骨架
   init [目录]       新项目脚手架（目标目录须为空，默认 .）
   adopt [目录]      旧项目采纳：只增不改，绝不覆盖既有文件（默认 .）
   doctor [目录] [--multica --issue <id>]  配置与结构检查
-  workflow show|check|migrate  仓库工作流与迁移
+  workflow show|check|migrate|knowledge  仓库工作流与迁移
   help [命令]       无参数打印本用法总览；带命令名打印该命令专属帮助
   version           输出版本号（等价 --version / -v）
 
@@ -257,6 +257,9 @@ CLI 自身升级：查询 npm registry；npm 全局安装自动升级到最新�
 psycho-frame workflow check --issue <UUID|key> [--workspace <UUID> --project <UUID> --remote <name>] [--json]
 psycho-frame workflow migrate --to local|multica --dry-run|--apply <id> [参数] [--json]
 psycho-frame workflow migrate --resume <id> | --rollback <id>
+psycho-frame workflow knowledge migrate --folder <UUID> --file <path> [--file <path>] --issue <id> --dry-run|--apply <id>
+psycho-frame workflow knowledge read <path> [--workspace <UUID>]
+psycho-frame workflow knowledge create --folder <UUID> --title <title> --content-file <path> --issue <id>
 
 Multica 目标参数: --repo --base-branch --issue-prefix --workspace --project [--remote] [--issue]。
 迁移选项: --from-template <发布包 template/> --handoff <JSON> --keep <路径> --cli-package <版本|file:tarball> --add-repo-resource。
@@ -542,6 +545,9 @@ switch (cmd) {
     const root = resolveRoot()
     const sub = rest[0]
     if (sub === 'new') {
+      if (readWorkflow(root).mode === 'multica') {
+        fail('Multica cookbook 在 Docs 中创建，请用 workflow knowledge create --folder <UUID> --title <title> --content-file <path> --issue <id>', 1)
+      }
       let slug
       let title
       let budget = DEFAULT_BUDGET

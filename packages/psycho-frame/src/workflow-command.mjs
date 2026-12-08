@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { readBinding, readWorkflow, validateTarget, workflowOf } from './workflow.mjs'
+import { createKnowledge, knowledgeMigration, readKnowledge } from './workflow-knowledge.mjs'
 import { describePlan, executeMigration, migrationPlan } from './workflow-migrate.mjs'
 
 const string = { type: 'string' }
@@ -85,6 +86,7 @@ export function checkMultica(root, values, { requireIssue = true } = {}) {
 
 export function runWorkflow(root, args) {
   const [command, ...rest] = args
+  if (command === 'knowledge') return runKnowledge(root, rest)
   let values
   try {
     if (!['show', 'check', 'migrate'].includes(command)) throw new Error('可用子命令：show、check、migrate')
@@ -127,4 +129,30 @@ export function runWorkflow(root, args) {
   if (result.error && !values.json) console.error(result.error + (result.id ? '\n操作 ID ' + result.id : ''))
   else console.log(JSON.stringify(result, null, 2))
   return result.ok ? 0 : 1
+}
+
+function runKnowledge(root, args) {
+  try {
+    const [command, ...rest] = args
+    if (command === 'read') {
+      const { values, positionals } = parseOptions(rest, { workspace: string }, true)
+      if (positionals.length !== 1) throw new Error('用 knowledge read <path> 读取一份文档')
+      console.log(readKnowledge(root, positionals[0], values.workspace ?? readBinding(root).workspace ?? process.env.MULTICA_WORKSPACE_ID))
+      return 0
+    }
+    if (command === 'create') {
+      const { values } = parseOptions(rest, { ...online, folder: string, title: string, 'content-file': string })
+      console.log(JSON.stringify(createKnowledge(root, checkMultica(root, values), values), null, 2))
+      return 0
+    }
+    if (command !== 'migrate') throw new Error('可用子命令：knowledge migrate、knowledge read、knowledge create')
+    const { values } = parseOptions(rest, { ...online, folder: string, file: { ...string, multiple: true }, 'dry-run': boolean, apply: string })
+    if (Boolean(values['dry-run']) === Boolean(values.apply)) throw new Error('指定 --dry-run 或 --apply <id>')
+    const target = checkMultica(root, values)
+    console.log(JSON.stringify(knowledgeMigration(root, target, values), null, 2))
+    return 0
+  } catch (error) {
+    console.error(error.message)
+    return 1
+  }
 }

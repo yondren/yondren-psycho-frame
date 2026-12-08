@@ -6,14 +6,15 @@ import { readConfig } from './work-mode.mjs'
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const REPO = /^(?:github\.com\/|https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([a-z0-9-]+)\/([a-z0-9_.-]+)\/?$/i
 
-export function git(root, args) {
-  return execFileSync('git', ['-C', root, ...args], {
+export function git(root, args, { raw = false } = {}) {
+  const output = execFileSync('git', ['-C', root, ...args], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 32 * 1024 * 1024,
     timeout: 30000,
     env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
-  }).trimEnd()
+  })
+  return raw ? output : output.trimEnd()
 }
 
 export function githubRepo(url) {
@@ -63,7 +64,7 @@ export function readBinding(root) {
   }
 }
 
-function multica(root, workspace, args) {
+export function multica(root, workspace, args) {
   try {
     const result = execFileSync(process.env.MULTICA_CLI_PATH || 'multica', [
       '--workspace-id', workspace, ...args, '--output', 'json',

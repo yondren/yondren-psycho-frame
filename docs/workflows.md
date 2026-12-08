@@ -36,9 +36,10 @@ psycho-frame doctor --multica --issue <issue-uuid-or-key> \
 ## 从 0.6.0 切换
 
 1. 在干净的根 checkout 建迁移分支。从发布包解出 `package/template/` 作为旧模板。备好同版本的候选 CLI 依赖，有锁文件时由维护者更新并提交。
-2. 完成或交接 `IN_PROGRESS`、`BLOCKED`，收束现有 worktree。继续推进的 `NOT_STARTED` 和 `DEFERRED` 在目标项目创建或复用 Issue，并用 `--handoff <JSON>` 将旧 key 映射到该 Issue 的 UUID 或 key。暂停或归档的任务可登记为 `"defer"` 或 `"archive"`。在接手的 Issue 写明旧任务卡和报告的位置，后续状态在 Issue 更新。历史任务卡和报告留在 Git。
+2. 完成或交接 `IN_PROGRESS`、`BLOCKED`，收束现有 worktree。继续推进的 `NOT_STARTED` 和 `DEFERRED` 在目标项目创建或复用 Issue，并用 `--handoff <JSON>` 将旧 key 映射到该 Issue 的 UUID 或 key。暂停或归档的任务可登记为 `"defer"` 或 `"archive"`。在接手的 Issue 写明旧任务卡和报告的位置，后续状态在 Issue 更新。迁移前的任务和报告可随下述知识迁移登记为历史 Docs，后续执行记录进入 Issue。
 3. 预览并审查拟更新文件、旧任务、资源动作和基线 SHA。已定制且两侧都变化的模板文件先手工合并并提交，再以 `--keep <path>` 确认保留，可重复指定。保留定制任务指令时，先将本地任务卡规则限定在 Local 模式。项目 README、自建文件和已存在的业务脚本保留。
 4. 用同一组目标参数和 `--apply <id>` 应用。默认复用资源，项目确实缺少目标仓库时可在两步中显式加入 `--add-repo-resource`。检查通过后提交迁移决策及对应的两种提交标识，走评审 PR。
+5. 完成下方知识迁移，评审 Docs 回读、历史任务交接以及新的文档与提示词入口。
 
 ```sh
 psycho-frame workflow migrate --to multica --dry-run --json \
@@ -52,6 +53,32 @@ psycho-frame workflow migrate --to multica --dry-run --json \
 预览仅读取文件、Git 和目标服务。操作日志和备份在当前 Git 私有目录的 `psycho-frame/` 下。重复应用同一计划会核对完成结果。中断后用 `workflow migrate --resume <id>` 接续，资源写入结果未知时先回读，出现歧义需维护者确认。用 `workflow migrate --rollback <id>` 回退未提交的工作树文件和本地绑定。回退前取消暂存，后续人工编辑需要先合并。新增平台资源由维护者查看使用情况后处理。进程被强制终止后，确认进程退出再移除遗留的 `psycho-frame/migrate.lock` 空目录并恢复。
 
 已提交的迁移走 revert PR。也可用 `--to local --dry-run` 后应用明确的模式切换，保留支持双模式的模板和候选 CLI。先在 Issue 中交接活跃工作。若还需降回 0.6.0，先由双模式门禁验收回退，下一步再恢复旧版依赖和 CI。
+
+## 知识与预设提示词
+
+Multica 的项目知识文件夹承载架构、开发规范、cookbook、决策和历史报告。现行任务及单次执行证据归 Issue。先在项目上下文登记目标 Docs 文件夹 UUID，Agent 从该文件夹读取、创建或编辑知识，使用 `mention://doc/<UUID>` 在 Issue 与文档中互链。
+
+仓库保留生效的 `AGENTS.md`、`.agents/skills/`、工作模式配置、CI 与构建依赖，以及决策的最小工程证据。常驻指令、五问、规划和验证规则继续自动触发，具体知识按需加载。遇到 `Psycho Frame Docs` 引用执行 `psycho-frame workflow knowledge read <仓库相对路径>`。该命令也可读取尚在仓库的普通文档。新决策正文在 Docs 编写，PR 的决策记录保留标题、状态、各必要章节的工程摘要与 Docs 链接。
+
+迁移以已提交的 Markdown 为源，选定目标文件夹并按路径预览。构建要读取正文的文件、自身的工作流入口和 Agent 自动发现文件留在仓库。历史任务与报告也可选。示例中两个文件一次迁移，已有相对文档链接改为 Multica Docs 链接，其他相对链接指向原 Git 提交。
+
+```sh
+psycho-frame workflow knowledge migrate --folder <folder-uuid> --issue <issue-id> \
+  --workspace <workspace-uuid> --project <project-uuid> \
+  --file docs/architecture.md --file docs/development.md --dry-run
+```
+
+用同一参数及 `--apply <id>` 执行。逐文档回读核对成功后，Git 原路径替换为链接、标题和门禁字段。处理跨文档引用时链接至 Docs 文档，细节锚点可在文档内查找。检查 `verify`、提交迁移证据。中断后使用原命令重试，重名且正文不一致时先人工合并。同一目录的 Markdown 图片及附件需要单独处理，CLI 不上传附件。恢复旧正文可从迁移前 Git 提交取回，平台已创建文档由维护者审查处理。
+
+新增文档先在 `.local/` 写好正文，再直接创建 Docs。更新用 `multica doc edit` 或带当前 revision 的 `doc update`。使用 Issue 发表评论记录交付、验证、变更范围和 Docs 链接。后续文档变更维护 Docs 正文，Git 保留必要引用与工程证据。对于旧版 Local，继续使用原文件工作流。
+
+```sh
+psycho-frame workflow knowledge create --folder <folder-uuid> --issue <issue-id> \
+  --workspace <workspace-uuid> --project <project-uuid> \
+  --title 'docs/cookbook/example.md' --content-file .local/example.md
+```
+
+Multica 下 `cookbook new` 引导使用上述 Docs 入口。新 cookbook 依照原五问、编号步骤和验证清单规范写正文，并在项目知识索引登记链接。每次运行以实际 Issue、项目和仓库绑定核验目标。
 
 ## GitHub 门禁
 

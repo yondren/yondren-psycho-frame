@@ -14,6 +14,8 @@
 `{生命周期}/{类别}/yyyy-mm-dd-主题.md`，随状态变化在生命周期目录间移动。
 交叉引用只用相对 Markdown 链接，不用纯文本或编号，门禁机械校验。
 
+- [Multica 项目知识与执行工作流](implemented/feature/2026-12-08-multica-knowledge.md)。
+
 ## 生命周期
 
 - `proposed/` 提案（未实施）。`Status: proposed`。

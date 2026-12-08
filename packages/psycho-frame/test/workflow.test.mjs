@@ -13,6 +13,7 @@ const workspace = '11111111-1111-4111-8111-111111111111'
 const project = '22222222-2222-4222-8222-222222222222'
 const resourceId = '33333333-3333-4333-8333-333333333333'
 const issue = '44444444-4444-4444-8444-444444444444'
+const folder = '55555555-5555-4555-8555-555555555555'
 const configFile = '.psycho-frame.json'
 const decision = 'decisions/implemented/testing/2026-12-08-workflow.md'
 const params = ['--repo', repo, '--base-branch', 'main', '--issue-prefix', 'TEAM', '--workspace', workspace, '--project', project]
@@ -72,9 +73,13 @@ function migrationFixture(t, { resources = true, fromRelease = false } = {}) {
   }
   const initialRows = resources ? [resource] : []
   fs.writeFileSync(state, JSON.stringify(initialRows))
+  const docState = path.join(outer, 'docs.json')
+  fs.writeFileSync(docState, '[]')
   const adapter = write(outer, 'multica-fixture', '#!/usr/bin/env node\n' + [
     "const fs = require('node:fs')",
     'const state = ' + JSON.stringify(state),
+    'const docState = ' + JSON.stringify(docState),
+    'const folder = ' + JSON.stringify(folder),
     'const resource = ' + JSON.stringify(resource),
     'const ws = ' + JSON.stringify({ id: workspace, issue_prefix: 'TEAM' }),
     'const project = ' + JSON.stringify({ id: project, workspace_id: workspace }),
@@ -91,6 +96,23 @@ function migrationFixture(t, { resources = true, fromRelease = false } = {}) {
     "  fs.writeFileSync(state, JSON.stringify([...current, resource]))",
     "  if (process.env.PF_LOST_RESOURCE_RESPONSE) process.exit(1)",
     "  console.log(JSON.stringify(resource))",
+    "} else if (group === 'doc') {",
+    "  const docs = JSON.parse(fs.readFileSync(docState, 'utf8'))",
+    "  const args = process.argv.slice(6)",
+    "  const val = flag => args[args.indexOf(flag) + 1]",
+    "  if (action === 'list') console.log(JSON.stringify({ folders: [{ id: folder, workspace_id: ws.id }], docs }))",
+    "  else if (action === 'get') console.log(JSON.stringify(docs.find(doc => doc.id === sub)))",
+    "  else if (action === 'create') {",
+    "    const doc = { id: require('node:crypto').randomUUID(), folder_id: folder, workspace_id: ws.id, title: val('--title'), revision: 1, content: fs.readFileSync(val('--content-file'), 'utf8') }",
+    "    docs.push(doc); fs.writeFileSync(docState, JSON.stringify(docs))",
+    "    if (process.env.PF_LOST_DOC_RESPONSE) process.exit(1)",
+    "    console.log(JSON.stringify(doc))",
+    "  } else if (action === 'update') {",
+    "    const doc = docs.find(row => row.id === sub)",
+    "    if (doc.revision !== Number(val('--base-revision'))) process.exit(1)",
+    "    doc.content = fs.readFileSync(val('--content-file'), 'utf8'); doc.revision++",
+    "    fs.writeFileSync(docState, JSON.stringify(docs)); console.log(JSON.stringify(doc))",
+    "  } else process.exit(2)",
     "} else process.exit(2)",
   ].join('\n') + '\n')
   fs.chmodSync(adapter, 0o755)
@@ -109,7 +131,7 @@ function migrationFixture(t, { resources = true, fromRelease = false } = {}) {
   const env = { MULTICA_CLI_PATH: adapter, MULTICA_WORKSPACE_ID: workspace, PATH: outer + path.delimiter + process.env.PATH }
   const migrate = ['workflow', 'migrate', '--json', '--to', 'multica', ...params, ...(legacy
     ? ['--from-template', path.join(legacy, 'template')] : [])]
-  return { root, outer, env, legacy, state, migrate }
+  return { root, outer, env, legacy, state, docState, migrate }
 }
 
 function snapshot(root, state) {
@@ -236,4 +258,47 @@ test('GitHub event gates enforce transition, title and trailers on PR and push',
   const invalid = record(root, 'duplicate trailer\n\nIssue-Key: TEAM-42\nIssue-Key: TEAM-44')
   assert.match(gate('push', { ref: 'refs/heads/main', before: checkout, after: invalid }, 1).errors.join('\n'), /恰好一个/)
   assert.match(gate('push', { ref: 'refs/heads/main', before: '0'.repeat(40), after: invalid }, 1).errors.join('\n'), /Issue-Key/)
+})
+
+
+test('Multica knowledge moves prose once, preserves entry links and resumes after unknown write result', t => {
+  const { root, env, docState } = migrationFixture(t)
+  configure(root, workflow)
+  const first = 'docs/example.md'
+  const second = 'docs/example-guide.md'
+  const content = '# Example\n\n[Guide](example-guide.md#guide)\n\nKeep this project knowledge.\n'
+  write(root, first, content)
+  write(root, second, '# Guide\n\n[Example](example.md)\n')
+  write(root, decision, decisionText())
+  record(root, 'add example knowledge')
+  const cmd = ['workflow', 'knowledge', 'migrate', '--workspace', workspace, '--project', project, '--issue', issue, '--folder', folder, '--file', first, '--file', second, '--file', decision]
+  const plan = result(run(root, [...cmd, '--dry-run'], env))
+  assert.equal(JSON.parse(fs.readFileSync(docState, 'utf8')).length, 0)
+  assert.equal(fs.readFileSync(path.join(root, first), 'utf8'), content)
+  assert.equal(run(root, [...cmd, '--apply', plan.id], { ...env, PF_LOST_DOC_RESPONSE: '1' }).status, 1)
+  assert.equal(fs.readFileSync(path.join(root, first), 'utf8'), content)
+  assert.equal(JSON.parse(fs.readFileSync(docState, 'utf8')).length, 1)
+  const completed = result(run(root, [...cmd, '--apply', plan.id], env))
+  const ids = Object.fromEntries(completed.documents.map(row => [row.file, row.docId]))
+  assert.equal(JSON.parse(fs.readFileSync(docState, 'utf8')).length, 3)
+  assert.match(fs.readFileSync(path.join(root, first), 'utf8'), new RegExp(ids[first]))
+  assert.doesNotMatch(fs.readFileSync(path.join(root, first), 'utf8'), /Keep this project knowledge/)
+  const loaded = run(root, ['workflow', 'knowledge', 'read', first], env)
+  assert.equal(loaded.status, 0, loaded.stderr)
+  assert.match(loaded.stdout, new RegExp('mention://doc/' + ids[second]))
+  assert.match(loaded.stdout, /Keep this project knowledge/)
+  assert.equal(run(root, ['verify'], env).status, 0)
+  const before = fs.readFileSync(docState, 'utf8')
+  assert.deepEqual(result(run(root, [...cmd, '--apply', plan.id], env)).documents, completed.documents)
+  assert.equal(fs.readFileSync(docState, 'utf8'), before)
+  const edited = JSON.parse(before)
+  edited.find(doc => doc.id === ids[first]).content += '\nHuman edit.\n'
+  fs.writeFileSync(docState, JSON.stringify(edited))
+  assert.equal(run(root, [...cmd, '--apply', plan.id], env).status, 1)
+  assert.equal(fs.readFileSync(docState, 'utf8'), JSON.stringify(edited))
+  const draft = write(root, '.local/draft.md', '# New knowledge\n\nDirectly in Docs.\n')
+  const create = ['workflow', 'knowledge', 'create', '--workspace', workspace, '--project', project, '--issue', issue, '--folder', folder, '--title', 'New knowledge', '--content-file', draft]
+  const created = result(run(root, create, env))
+  assert.equal(result(run(root, create, env)).docId, created.docId)
+  assert.equal(JSON.parse(fs.readFileSync(docState, 'utf8')).length, 4)
 })

@@ -4,6 +4,8 @@
 机器门禁为 `pnpm verify:docs`（由 [yondren-psycho-frame](https://www.npmjs.com/package/yondren-psycho-frame)
 包内的 verify-docs.mjs 实现）。
 
+Multica 使用项目 Docs 和 Issue 承载知识、决策与执行记录；Agent 的入口、文件链接与工程门禁按 [仓库工作流](workflows.md) 加载。下表说明知识分层。
+
 ## 分层：每个事实只有一个家
 
 | 层级 | 职责 | 不归它管 |
