@@ -46,7 +46,7 @@
 ## 门禁分工
 
 本地：`pnpm verify:docs` + 改动面匹配的最窄验证；全量矩阵归 CI。`destroy=on` 时
-[modes.md](modes.md) 的毁灭门禁并入 `verify`：worktree 纪律、决策记录、task_key、凭据扫描与
+[modes.md](modes.md) 的毁灭门禁并入 `verify`：工作流对应的 checkout、任务标识、决策记录、凭据扫描与
 `destroyChecks` 全量矩阵，`--base` 必填。
 结构漂移：`pnpm run doctor`（含骨架漂移提示）；旧项目补齐用 `psycho-frame adopt .`（只增不改）；
 骨架文件随模板升级用 `psycho-frame upgrade`（模板优先、被覆盖的本地改动自动备份、配置增量合并），

@@ -1,8 +1,7 @@
 # 把重复出现的痛点整理成 cookbook
 
 用户用大白话抱怨"每次都要这样"、"这帮 AI 各自搞一套"、"我希望以后大家共用一套"时，把它整理成
-cookbook，下次同类会话不必重新商量。本文件是判定标准与访谈问题；生成骨架用 `psycho-frame
-cookbook new`。
+cookbook，下次同类会话不必重新商量。本文件是判定标准与访谈问题，两种模式的交付入口见下文。
 
 ## 1. 判定够格
 
@@ -17,7 +16,7 @@ cookbook new`。
 
 ## 2. 五个问题
 
-问用户，不要替他假设：
+从已授权的 Issue 或用户回复取得答案，缺少的信息再询问：
 
 1. 什么时候会发生？（触发场景）
 2. 现在怎么做？（含手工动作的实际步骤）
@@ -33,8 +32,8 @@ cookbook new`。
 psycho-frame cookbook new <slug> --title "<标题>"
 ```
 
-命令生成骨架、登记索引、登记字数预算；随后按第 2 步的答案填步骤。重复出现的约束要落到下次会话
-一定看得到的位置：根 AGENTS.md 加一条常驻命令指向本文件（细节的唯一家仍是 cookbook）。
+Local 命令生成骨架、登记索引与预算。Multica 直接在项目 Docs 创建完整手册（[仓库工作流](../workflows.md)），登记知识索引链接，执行证据写入 Issue。
+重复出现的约束落在下次会话能加载的位置：根 AGENTS.md 或项目常驻上下文加一条命令指向手册。
 
 范例见 [shared-toolchain.md](shared-toolchain.md)：用户说"系统里四五套 JDK / Maven，AI 每家自己
 搞一套，我希望有一套以后大家共用"，落成"选定唯一供给源 + 写进常驻命令 + 一条检测命令"。
@@ -45,12 +44,12 @@ psycho-frame cookbook new <slug> --title "<标题>"
 | --- | --- |
 | 为什么这么定、放弃了什么 | [decisions/](../../decisions/README.md) |
 | 事故是怎么发生的 | [postmortem/](../postmortem/README.md) |
-| 本次任务做了什么 | [reports/](../../reports/README.md) |
+| 本次任务做了什么 | Local [reports/](../../reports/README.md) 或 Multica Issue |
 | 一次性环境说明 | 任务卡或 issue |
 
 ## 验证清单
 
 - 五问都有答案，没有"应该 / 大概"。
 - 步骤含可复制命令与失败处置。
-- 索引与预算已登记（`cookbook new` 自动完成），`pnpm verify:docs` 通过。
-- 重复出现的约束在根 AGENTS.md 有常驻命令指向本文件。
+- Local 登记索引与预算、运行 `pnpm verify:docs`；Multica 回读 Docs 正文及索引链接。
+- 根 AGENTS.md 或项目常驻上下文指向手册。

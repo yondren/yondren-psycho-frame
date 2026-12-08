@@ -6,7 +6,7 @@
 
 工作流配置与开工入口见 [仓库工作流](workflows.md)。
 
-- 知识层：`docs/`（当前事实）、`decisions/`（理由）、`tasks/`（状态）、`reports/`（过程）。
+- 知识层：Local 使用 `docs/`、`decisions/`、`tasks/`、`reports/`；Multica 使用项目 Docs、Issue 和仓库工程证据。
 - 业务层：`apps/`（可选；pnpm workspace 或任意技术栈，模块契约写模块 README）。
 - 指令层：根 `AGENTS.md` + 子树 `AGENTS.md`，Agent 按当前目录自动收到对应规则。
 - 门禁层：由 [yondren-psycho-frame](https://www.npmjs.com/package/yondren-psycho-frame)
@@ -15,8 +15,8 @@
 
 ## 流转
 
-任务 → worktree → 编码/文档 → change-scope 取改动面 → 最窄验证 → 决策记录 + 报告 →
-`pnpm verify:docs` → 提交（含 task_key）→ merge-forward 合流。
+任务 → 工作流对应 checkout → 编码/文档 → change-scope 取改动面 → 最窄验证 → 决策与执行记录 →
+`pnpm verify:docs` → [提交审查](cookbook/submit-pr.md)。
 
 ## 扩展点
 
