@@ -24,7 +24,7 @@ psycho-frame init my-project --workflow multica \
 
 先在目标项目关联 GitHub 仓库及基线。新目录使用远端 Git 查分支，初始化 Git 后设置匹配的远端。`adopt` 同样接受选项，现有文件留给维护者审查，已有骨架配置通过迁移切换。`psycho-frame workflow show` 查看仓库级模式。`psycho-frame doctor` 离线检查配置和骨架。
 
-Multica Agent 读取 Issue，使用平台分配的分支，必要时走运行时的仓库 checkout。开工时在线核验，交付读同一份 [submit-pr](cookbook/submit-pr.md)。
+Multica 模式下，任务创建、分派、状态更新和验收都在目标项目的 Issue 中进行。Agent 从 Issue 和平台 checkout 开工，使用分配的分支。开工时在线核验，交付读同一份 [submit-pr](cookbook/submit-pr.md)。
 
 ```sh
 psycho-frame doctor --multica --issue <issue-uuid-or-key> \
@@ -36,8 +36,8 @@ psycho-frame doctor --multica --issue <issue-uuid-or-key> \
 ## 从 0.6.0 切换
 
 1. 在干净的根 checkout 建迁移分支。从发布包解出 `package/template/` 作为旧模板。备好同版本的候选 CLI 依赖，有锁文件时由维护者更新并提交。
-2. 完成或交接 `IN_PROGRESS`、`BLOCKED`，收束现有 worktree。保留历史卡和报告。对 `NOT_STARTED` 和 `DEFERRED`，用 `--handoff <JSON>` 提供从旧 key 到匹配 Issue UUID/key 或 `"archive"`、`"defer"` 的映射。维护者在原卡或目标 Issue 留下交接依据。
-3. 预览并审查拟更新文件、旧任务、资源动作和基线 SHA。已定制且两侧都变化的模板文件先手工合并并提交，再以 `--keep <path>` 确认保留，可重复指定。项目 README、自建文件和已存在的业务脚本保留。
+2. 完成或交接 `IN_PROGRESS`、`BLOCKED`，收束现有 worktree。继续推进的 `NOT_STARTED` 和 `DEFERRED` 在目标项目创建或复用 Issue，并用 `--handoff <JSON>` 将旧 key 映射到该 Issue 的 UUID 或 key。暂停或归档的任务可登记为 `"defer"` 或 `"archive"`。在接手的 Issue 写明旧任务卡和报告的位置，后续状态在 Issue 更新。历史任务卡和报告留在 Git。
+3. 预览并审查拟更新文件、旧任务、资源动作和基线 SHA。已定制且两侧都变化的模板文件先手工合并并提交，再以 `--keep <path>` 确认保留，可重复指定。保留定制任务指令时，先将本地任务卡规则限定在 Local 模式。项目 README、自建文件和已存在的业务脚本保留。
 4. 用同一组目标参数和 `--apply <id>` 应用。默认复用资源，项目确实缺少目标仓库时可在两步中显式加入 `--add-repo-resource`。检查通过后提交迁移决策及对应的两种提交标识，走评审 PR。
 
 ```sh
