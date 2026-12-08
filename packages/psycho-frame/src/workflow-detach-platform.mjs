@@ -5,6 +5,7 @@ import { atomicWrite } from './workflow-migrate.mjs'
 import { git, githubRepo, multica } from './workflow.mjs'
 import { DEFAULT_STATUSES, markdownLinks } from './workflow-detach-plan.mjs'
 import { decode, json, sha256 } from './workflow-detach-backup.mjs'
+import { matchesDocBody } from './workflow-detach-docs.mjs'
 
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 
@@ -325,12 +326,14 @@ export function migratePlatform(root, record, target, read, scratch, save) {
   for (const doc of inputs) {
     const find = findDoc(doc)
     let row = find()
-    const final = bodyFor(doc, true).trimEnd()
-    if (row?.content?.trimEnd() !== final && row?.content?.trimEnd() === bodyFor(doc, false).trimEnd()) {
-      write(['update', row.id, '--base-revision', String(row.revision)], final + '\n')
+    const id = record.mapping.docs[doc.path]
+    const final = bodyFor(doc, true)
+    if (row?.id === id && matchesDocBody(row.content, final)) continue
+    if (row?.id === id && matchesDocBody(row.content, bodyFor(doc, false))) {
+      write(['update', id, '--base-revision', String(row.revision)], final)
       row = find()
     }
-    if (row?.id !== record.mapping.docs[doc.path] || row.content?.trimEnd() !== final) {
+    if (row?.id !== id || !matchesDocBody(row.content, final)) {
       throw new Error('Docs 正文回读不一致：' + doc.path)
     }
   }
@@ -351,7 +354,7 @@ export function migratePlatform(root, record, target, read, scratch, save) {
   ].join('\n')
   const find = documentReader(target, top.id, title)
   const index = find() ?? readAfterWrite(find, () => write(['create', '--folder', top.id, '--title', title], context), title)
-  if (index.content?.trimEnd() !== context.trimEnd()) throw new Error('项目迁移索引已经发生变更')
+  if (!matchesDocBody(index.content, context)) throw new Error('项目迁移索引已经发生变更')
   record.mapping.index = index.id
   save()
 }

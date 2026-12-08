@@ -13,7 +13,7 @@ const workspace = '10000000-0000-0000-0000-000000000001'
 const project = '10000000-0000-0000-0000-000000000002'
 const folder = '10000000-0000-0000-0000-000000000003'
 
-function setup(t, version, { fileMarkers = false, fail = 'issue create before write' } = {}) {
+function setup(t, version, { fileMarkers = false, normalizeDecisionDoc = false, fail = 'issue create before write' } = {}) {
   const root = fs.realpathSync(gitFixture())
   const temp = fs.realpathSync(tempDir())
   t.after(() => {
@@ -24,7 +24,7 @@ function setup(t, version, { fileMarkers = false, fail = 'issue create before wr
   fs.writeFileSync(mock, '#!/bin/sh\nexec "$PF_DETACH_NODE" "$PF_DETACH_FIXTURE" "$@"\n', { mode: 0o755 })
   const state = path.join(temp, 'platform.json')
   fs.writeFileSync(state, JSON.stringify({ project, workspace, folders: [{ id: folder, workspace_id: workspace }],
-    issues: [], docs: [], skills: [], attachments: {}, fileMarkers, fail }))
+    issues: [], docs: [], skills: [], attachments: {}, fileMarkers, normalizeDecisionDoc, fail }))
 
   const backup = path.join(temp, 'backups')
   const standard = ['workflow', 'migrate', '--detach', '--json', '--backup-dir', backup]
@@ -214,6 +214,70 @@ test('detach verifies Multica file markers and resumes with the original Issue, 
   assert.equal(platform.docs.length, preview.documents.length + 1)
   assert.deepEqual(platform.attachments, existing.attachments)
   assert.equal(fs.existsSync(path.join(root, attachmentPath)), false)
+})
+
+test('detach resumes after equivalent Docs formatting and rejects content or structural loss before cleanup', t => {
+  const previousCli = process.env.PF_DETACH_RC2_CLI
+  const { root, state, options, invoke } = setup(t, '0.7.0-rc.0', {
+    fileMarkers: true,
+    normalizeDecisionDoc: true,
+    fail: previousCli ? null : 'decision update after write',
+  })
+  // Reduced from the observed final readback of decisions/README.md.
+  const source = '# Decisions\n\n- First [doc](../docs/a.md)\n' +
+    '  Continuation one\n  Continuation two\n\n- Second [doc](../docs/b.md)\n' +
+    '  Continuation three\n  - Nested item\n\n- Third item\n\n' +
+    'Required body.\n\n~~~python\nif True:\n    print("nested")\n\nprint("done")\n~~~\n'
+  const sourceFile = write(root, 'decisions/README.md', source)
+  options.push('--remove', 'decisions/README.md')
+  const before = gitIn(root, 'status', '--porcelain=v1')
+  const preview = invoke([...options, '--dry-run'], 0, previousCli)
+  const failed = invoke([...options, '--apply', preview.id], 1, previousCli)
+  assert.equal(failed.phase, 'backed-up')
+  if (previousCli) assert.equal(failed.error, 'Docs 正文回读不一致：decisions/README.md')
+  const existing = JSON.parse(fs.readFileSync(state))
+  const doc = existing.docs.find(row => row.title === 'decisions/README.md')
+  assert.equal(doc.revision, 2)
+  assert.match(doc.content, /\nContinuation one\nContinuation two\n- Second/)
+  assert.match(doc.content, /\nContinuation three\n  - Nested item/)
+  assert.match(doc.content, /\(mention:\/\/doc\//)
+  assert.ok(failed.mapping.tasks.blocked.attachments['reports/blocked/result.bin'])
+  assert.equal(existing.docs.length, preview.documents.length)
+
+  const resume = ['--resume', preview.id]
+  const regressions = [
+    ['missing body', doc.content.replace('Required body.\n\n', '')],
+    ['changed link target', doc.content.replace('mention://doc/', 'mention://issue/')],
+    ['flattened child', doc.content.replace('  - Nested item', '- Nested item')],
+    ['new paragraph break', doc.content.replace('\nContinuation two', '\n\nContinuation two')],
+    ['lost code indentation', doc.content.replace('    print', 'print')],
+    ['lost blank line in code', doc.content.replace('\n\nprint("done")', '\nprint("done")')],
+  ]
+  for (const [label, content] of regressions) {
+    assert.notEqual(content, doc.content, label)
+    const platform = structuredClone(existing)
+    platform.docs.find(row => row.id === doc.id).content = content
+    fs.writeFileSync(state, JSON.stringify(platform))
+    const rejected = invoke(resume, 1)
+    assert.equal(rejected.error, 'Docs 正文回读不一致：decisions/README.md', label)
+    assert.equal(rejected.phase, 'backed-up', label)
+    assert.equal(fs.readFileSync(sourceFile, 'utf8'), source, label)
+    assert.equal(gitIn(root, 'status', '--porcelain=v1'), before, label)
+  }
+
+  fs.writeFileSync(state, JSON.stringify(existing))
+  const complete = invoke(resume, 0)
+  assert.equal(complete.id, preview.id)
+  assert.equal(complete.phase, 'complete')
+  for (const kind of ['docs', 'tasks', 'skills']) assert.deepEqual(complete.mapping[kind], failed.mapping[kind])
+  const platform = JSON.parse(fs.readFileSync(state))
+  assert.deepEqual(platform.issues, existing.issues)
+  assert.deepEqual(platform.attachments, existing.attachments)
+  assert.deepEqual(platform.docs.filter(row => row.id !== complete.mapping.index).map(row => row.id),
+    existing.docs.map(row => row.id))
+  assert.deepEqual(platform.docs.find(row => row.id === doc.id), doc)
+  assert.equal(fs.existsSync(sourceFile), false)
+  assert.equal(invoke(resume, 0).phase, 'unchanged')
 })
 
 test('detach keeps nonempty pnpm mappings separated by blank lines', t => {

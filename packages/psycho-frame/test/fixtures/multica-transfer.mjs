@@ -43,8 +43,13 @@ if (command === 'create' && state.fail === 'issue create before write' && resour
   } else if (command === 'update') {
     row.content = content('--content-file')
     row.revision += 1
+    if (row.title === 'decisions/README.md' && state.normalizeDecisionDoc) {
+      row.content = row.content.replace('\n\n- Second', '\n- Second')
+        .replace(/^ {2}(Continuation .*)$/gm, '$1')
+    }
     save()
-    emit(row)
+    if (row.title === 'decisions/README.md' && state.fail === 'decision update after write') fail()
+    else emit(row)
   } else fail()
 } else if (resource === 'issue') {
   const row = state.issues.find(item => item.id === subcommand)
