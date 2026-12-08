@@ -3,8 +3,8 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { git, gitStateDir } from './workflow.mjs'
 import { atomicWrite, restoreExpected, snapshot } from './workflow-migrate.mjs'
-import { backupBase, createBackup, describe, json, loadBackup, sha256 } from './workflow-detach-backup.mjs'
-import { checkoutInfo, inventory } from './workflow-detach-plan.mjs'
+import { backupBase, createBackup, decode, describe, json, loadBackup, sha256 } from './workflow-detach-backup.mjs'
+import { checkoutInfo, inventory, pnpmLockWithoutPackage, retainedLinkBlockers } from './workflow-detach-plan.mjs'
 import { migratePlatform, platformFor, platformPreview } from './workflow-detach-platform.mjs'
 
 const operationsId = /^[a-f0-9]{64}$/
@@ -30,7 +30,7 @@ function withLock(root, dir, id, action) {
 
 function plan(root, values) {
   const target = platformFor(root, values)
-  const result = inventory(root, values, target, target.getDoc)
+  const result = inventory(root, values, target)
   const histories = Object.fromEntries(result.docs.map(({ path: name }) =>
     [name, git(root, ['--literal-pathspecs', 'log', '--format=%H %aI', 'HEAD', '--', name])]))
   const record = { schemaVersion: 1, ...result, histories }
@@ -141,15 +141,28 @@ export function detachWorkflow(root, values) {
       checkFiles(root, record, record.phase === 'complete' ? ['after']
         : record.phase === 'cleaning' ? ['before', 'after'] : ['before'])
       if (record.phase === 'complete') return result('unchanged')
+      const lockChange = record.changes['pnpm-lock.yaml']
+      if (lockChange) {
+        const next = pnpmLockWithoutPackage(decode(read('pnpm-lock.yaml')).toString('utf8'))
+        if (next === null || sha256(next) !== lockChange.after.sha256) {
+          throw new Error('备份中的 pnpm 清理计划与当前版本不同，请回滚后重新预览')
+        }
+      }
       const binding = snapshot(state, 'multica.json')
       if (!isDeepStrictEqual(binding, record.binding) && !(record.phase === 'cleaning' && binding === null)) {
         throw new Error('Multica 本地绑定已有后续变更')
       }
       const target = platformFor(root, record)
+      const checkRetainedLinks = () => {
+        const blockers = retainedLinkBlockers(root, record.changes, target)
+        if (blockers.length) throw new Error(blockers.join('\n'))
+      }
+      checkRetainedLinks()
       const scratch = fs.mkdtempSync(path.join(state, 'transfer-'))
       try { migratePlatform(root, record, target, read, scratch, save) }
       finally { fs.rmSync(scratch, { recursive: true, force: true }) }
       checkFiles(root, record, ['before', 'after'])
+      checkRetainedLinks()
       record.phase = 'cleaning'
       save()
       atomicWrite(detached, json({ id, project: record.project }))

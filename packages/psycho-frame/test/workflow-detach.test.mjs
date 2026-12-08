@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { gitFixture, gitIn, taskText, tempDir, write } from './helpers.mjs'
+import { describe } from '../src/workflow-detach-backup.mjs'
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url))
 const mockSource = fileURLToPath(new URL('./fixtures/multica-transfer.mjs', import.meta.url))
@@ -127,6 +128,7 @@ for (const version of ['0.6.0', '0.7.0-rc.0']) {
     assert.ok(fs.existsSync(path.join(root, 'docs/business.md')))
     assert.equal(run(['task', 'start', 'fresh-task']).status, 1)
     assert.doesNotMatch(fs.readFileSync(path.join(root, 'pnpm-lock.yaml'), 'utf8'), /yondren-psycho-frame/)
+    assert.doesNotMatch(fs.readFileSync(path.join(root, 'pnpm-lock.yaml'), 'utf8'), /^(?:packages|snapshots):/m)
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).scripts, { test: 'node app.js' })
     assert.ok(fs.existsSync(path.join(root, '.github/workflows/business.yml')))
     if (version === '0.6.0') {
@@ -157,6 +159,88 @@ for (const version of ['0.6.0', '0.7.0-rc.0']) {
     assert.equal(JSON.parse(fs.readFileSync(state)).issues.length, 5)
   })
 }
+
+test('detach keeps nonempty pnpm mappings separated by blank lines', t => {
+  const { root, backup, options, invoke } = setup(t, '0.6.0')
+  const unrelated = `lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    devDependencies:
+      '@playwright/test':
+        specifier: 1.55.0
+        version: 1.55.0
+
+packages:
+
+  '@playwright/test@1.55.0':
+    resolution: {integrity: sha512-business}
+
+snapshots:
+
+  '@playwright/test@1.55.0': {}
+`
+  const framework = [
+    `      yondren-psycho-frame:\n        specifier: 0.3.1\n        version: 0.3.1\n`,
+    `  yondren-psycho-frame@0.3.1:\n    resolution: {integrity: sha512-framework}\n`,
+    `  yondren-psycho-frame@0.3.1: {}\n`,
+  ]
+  const lockfile = unrelated.replace('\npackages:', framework[0] + '\npackages:')
+    .replace('\nsnapshots:', framework[1] + '\nsnapshots:') + framework[2]
+  const lock = write(root, 'pnpm-lock.yaml', lockfile)
+  const manifest = path.join(root, 'package.json')
+  const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'))
+  pkg.devDependencies = { 'yondren-psycho-frame': '0.3.1', '@playwright/test': '1.55.0' }
+  fs.writeFileSync(manifest, JSON.stringify(pkg, null, 2) + '\n')
+
+  const preview = invoke([...options, '--dry-run'], 0)
+  assert.equal(invoke([...options, '--apply', preview.id], 1).phase, 'backed-up')
+  const journalPath = path.join(backup, preview.id, 'migration.json')
+  const journal = fs.readFileSync(journalPath, 'utf8')
+  const previous = JSON.parse(journal)
+  const lockChange = previous.changes['pnpm-lock.yaml']
+  lockChange.entry.data = Buffer.from(unrelated.replace(/^(?:packages|snapshots):\n/gm, '')).toString('base64')
+  lockChange.after = describe(lockChange.entry)
+  fs.writeFileSync(journalPath, JSON.stringify(previous))
+  assert.match(invoke(['--resume', preview.id], 1).error, /pnpm 清理计划/)
+  assert.equal(fs.readFileSync(lock, 'utf8'), lockfile)
+  fs.writeFileSync(journalPath, journal)
+  assert.equal(invoke(['--resume', preview.id], 0).phase, 'complete')
+  assert.equal(fs.readFileSync(lock, 'utf8'), unrelated)
+  assert.deepEqual(JSON.parse(fs.readFileSync(manifest, 'utf8')).devDependencies, { '@playwright/test': '1.55.0' })
+})
+
+test('retained AGENTS.md links block apply and resume before deleting the target', t => {
+  const { root, state, backup, options, invoke } = setup(t, '0.6.0')
+  const target = write(root, 'docs/qa-business.md', '# Business reference\n')
+  options.push('--keep', 'AGENTS.md')
+  const pointing = '# Retained instructions\n\n[Business reference](docs/qa-business.md)\n'
+  const unlinked = '# Retained instructions\n'
+  const blocker = '保留文件仍引用拟删除路径：AGENTS.md → docs/qa-business.md'
+  write(root, 'AGENTS.md', pointing)
+  const before = fs.readFileSync(state, 'utf8')
+
+  const blocked = invoke([...options, '--dry-run'], 1)
+  assert.deepEqual(blocked.blockers, [blocker])
+  assert.equal(invoke([...options, '--apply', blocked.id], 1).error, blocker)
+  assert.equal(fs.existsSync(path.join(backup, blocked.id)), false)
+  assert.equal(fs.readFileSync(state, 'utf8'), before)
+  assert.equal(fs.readFileSync(target, 'utf8'), '# Business reference\n')
+
+  write(root, 'AGENTS.md', unlinked)
+  const preview = invoke([...options, '--dry-run'], 0)
+  assert.equal(invoke([...options, '--apply', preview.id], 1).phase, 'backed-up')
+  const backedUp = fs.readFileSync(state, 'utf8')
+  write(root, 'AGENTS.md', pointing)
+  assert.equal(invoke(['--resume', preview.id], 1).error, blocker)
+  assert.equal(fs.readFileSync(state, 'utf8'), backedUp)
+  assert.equal(fs.readFileSync(target, 'utf8'), '# Business reference\n')
+
+  write(root, 'AGENTS.md', unlinked)
+  assert.equal(invoke(['--resume', preview.id], 0).phase, 'complete')
+  assert.equal(fs.existsSync(target), false)
+})
 
 test('detach help aliases and invalid arguments are side-effect free', t => {
   const { run, state, invoke } = setup(t, '0.6.0')

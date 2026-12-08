@@ -9,6 +9,6 @@
     "doctor": "psycho-frame doctor"
   },
   "devDependencies": {
-    "yondren-psycho-frame": "0.8.0-rc.0"
+    "yondren-psycho-frame": "0.8.0-rc.1"
   }
 }

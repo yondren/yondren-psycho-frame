@@ -123,21 +123,25 @@ function npmLockWithoutPackage(text) {
   return json(lock)
 }
 
-function pnpmLockWithoutPackage(text) {
-  if (!/^lockfileVersion: ['"]?9\.0['"]?\r?$/m.test(text) || !/^  \.:$/m.test(text)) return null
+export function pnpmLockWithoutPackage(text) {
+  if (!/^lockfileVersion: ['"]?9\.0['"]?\r?$/m.test(text) || !/^  \.:\r?$/m.test(text)) return null
   let importer
   let section
   let skipping = 0
   const lines = []
-  for (const line of text.split('\n')) {
+  for (const raw of text.split('\n')) {
+    const line = raw.trimEnd()
     const indent = /^ */.exec(line)[0].length
-    if (skipping && line.trim() && indent > skipping) {
+    if (skipping && line && !line.trimStart().startsWith('#') && indent > skipping) {
       // The published framework is a leaf. Preserve complex lockfiles for a manual update.
       if (section !== 'importers' && /^\s+(?:dependencies|optionalDependencies|peerDependencies):/.test(line)) return null
       continue
     }
-    skipping = 0
-    if (!indent && /^\w+:/.test(line)) section = line.split(':')[0]
+    if (line && !line.trimStart().startsWith('#')) skipping = 0
+    if (!indent && /^\w+:/.test(line)) {
+      section = line.split(':')[0]
+      importer = undefined
+    }
     if (section === 'importers' && indent === 2 && line.endsWith(':')) importer = line.trim()
     if (section === 'importers' && /^\s+['"]?yondren-psycho-frame['"]?:/.test(line)) {
       if (importer !== '.:' || indent !== 6) return null
@@ -148,11 +152,24 @@ function pnpmLockWithoutPackage(text) {
       skipping = 2
       continue
     }
-    lines.push(line)
+    lines.push(raw)
   }
-  const next = lines.join('\n').replace(/^    (?:devDependencies|dependencies|optionalDependencies):[ \t]*\n(?=(?:\n| {0,4}\S|$))/gm, '')
-    .replace(/^  \.:[ \t]*\n(?=(?:\n| {0,2}\S|$))/m, '  .: {}\n')
-    .replace(/^(?:packages|snapshots):[ \t]*\n(?=(?:\n)+(?:\S|$)|$)/gm, '')
+  // Blank lines and comments do not end a pnpm mapping.
+  let nextIndent = 0
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trimEnd()
+    if (!line || line.trimStart().startsWith('#')) continue
+    const indent = /^ */.exec(line)[0].length
+    if (nextIndent <= indent) {
+      if (/^(?:packages|snapshots):$|^    (?:devDependencies|dependencies|optionalDependencies):$/.test(line)) {
+        lines.splice(i, 1)
+        continue
+      }
+      if (line === '  .:') lines[i] = lines[i].replace(':', ': {}')
+    }
+    nextIndent = indent
+  }
+  const next = lines.join('\n')
   return next.includes(PACKAGE) ? null : next
 }
 
@@ -161,7 +178,35 @@ function sourceFiles(root) {
     .split('\0').filter(Boolean))].sort()
 }
 
-export function inventory(root, values, target, getDoc) {
+function sourceBody(name, entry, target) {
+  const bytes = decode(entry)
+  const value = bytes.toString('utf8')
+  if (!Buffer.from(value).equals(bytes) || value.includes('\0')) throw new Error('预期 UTF-8 正文：' + name)
+  const pointer = knowledgePointer(value)
+  if (!pointer) return value
+  const row = target.getDoc(pointer)
+  if (row.id !== pointer || row.workspace_id !== target.workspace || typeof row.content !== 'string') {
+    throw new Error('旧版 Docs 引用不可回读：' + name)
+  }
+  return row.content
+}
+
+export function retainedLinkBlockers(root, changes, target, files = sourceFiles(root)) {
+  const removed = new Set(Object.keys(changes).filter(name => changes[name].after === null))
+  const blockers = new Set()
+  for (const name of files) {
+    if (removed.has(name) || secrets.test(name) || !/\.(?:md|mdx)$/i.test(name) ||
+        !fs.lstatSync(path.join(root, name), { throwIfNoEntry: false })?.isFile()) continue
+    const entry = snapshot(root, checkPath(name))
+    if (!entry) continue
+    markdownLinks(name, sourceBody(name, entry, target), targetPath => {
+      if (removed.has(targetPath)) blockers.add('保留文件仍引用拟删除路径：' + name + ' → ' + targetPath)
+    })
+  }
+  return [...blockers]
+}
+
+export function inventory(root, values, target) {
   const checkout = checkoutInfo(root)
   const blockers = []
   const cache = new Map()
@@ -193,18 +238,7 @@ export function inventory(root, values, target, getDoc) {
     if (!isDeepStrictEqual(before, after)) changes[name] = { action, before, after, entry }
   }
   const textEntry = (name, value) => ({ data: Buffer.from(value).toString('base64'), mode: read(name)?.mode ?? 0o644 })
-  const body = name => {
-    const bytes = decode(read(name))
-    const value = bytes.toString('utf8')
-    if (!Buffer.from(value).equals(bytes) || value.includes('\0')) throw new Error('预期 UTF-8 正文：' + name)
-    const pointer = knowledgePointer(value)
-    if (!pointer) return value
-    const row = getDoc(pointer)
-    if (row.id !== pointer || row.workspace_id !== target.workspace || typeof row.content !== 'string') {
-      throw new Error('旧版 Docs 引用不可回读：' + name)
-    }
-    return row.content
-  }
+  const body = name => sourceBody(name, read(name), target)
   const pkg = read('package.json') ? withoutPackage(body('package.json')) : null
   const names = new Set([sanitizeName(path.basename(root)), pkg?.pkg.name].filter(Boolean))
   const matches = (name, source) => templates.get(name)?.some(sample =>
@@ -298,14 +332,10 @@ export function inventory(root, values, target, getDoc) {
     }
   }
 
-  const removed = new Set(Object.keys(changes).filter(name => changes[name].after === null))
-  for (const name of files) {
-    if (removed.has(name) || secrets.test(name)) continue
-    if (/\.(?:md|mdx)$/i.test(name) && !keep.has(name) && fs.lstatSync(path.join(root, name), { throwIfNoEntry: false })?.isFile()) {
-      markdownLinks(name, body(name), targetPath => {
-        if (removed.has(targetPath)) blockers.push('保留文件仍引用拟删除路径：' + name + ' → ' + targetPath)
-      })
-    }
+  blockers.push(...retainedLinkBlockers(root, changes, target, files))
+  const retained = files.filter(name => changes[name]?.after !== null)
+  for (const name of retained) {
+    if (secrets.test(name)) continue
     if (/^\.(?:github\/workflows|gitlab)\/.+\.ya?ml$|^(?:\.gitlab-ci\.yml|\.travis\.yml)$/.test(name) &&
         !keep.has(name) && read(name) && /(?:psycho-frame|pnpm (?:run )?(?:verify:docs|change-scope|doctor)\b)/.test(body(name))) {
       blockers.push('请先将自定义 CI 的工程门禁改为独立入口：' + name)
@@ -329,6 +359,6 @@ export function inventory(root, values, target, getDoc) {
   return {
     ...checkout, workspace: target.workspace, project: target.project, folder: target.folder, statuses: target.statuses,
     config, binding, tasks, docs, skills, changes, backupFiles: [...backupFiles].sort(), worktrees,
-    blockers: [...new Set(blockers)], retained: files.filter(name => !removed.has(name)), customized,
+    blockers: [...new Set(blockers)], retained, customized,
   }
 }

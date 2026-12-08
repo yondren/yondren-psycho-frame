@@ -18,6 +18,8 @@ psycho-frame workflow migrate --detach --to multica \
 - 历史执行报告随 Issue 正文导入，报告引用的本地附件在 Issue 上上传并下载校验。Docs 以子文件夹保存 Markdown，保留 Git 历史定位并更新已迁移的相对链接。Docs 导入文本，业务图片与其他未识别的二进制资产保留在 Git。原 PR 链接随正文保留，Git 分支与提交列入迁移索引。
 - 迁移索引记录原工作模式、工程门禁、知识和 Skills。由项目维护者从索引登记项目常驻上下文，并为需要预设的 Agent 绑定导入的 Skills。继续执行实际任务前，核对平台 checkout 资源与业务 CI。
 
+- 保留的 Markdown 和 MDX 文件仍指向拟清理路径时，预览列出来源和目标。修正引用或调整保留路径后重新预览。应用和续跑都会在清理前检查这些引用。
+
 ## 应用和续跑
 
 用原预览参数，把 `--dry-run` 替换为 `--apply <id>`。备份默认保存到 `~/.psycho-frame-backups/<id>`，也可用 `--backup-dir <仓库外目录>`。位置为备份父目录，预览、应用、续跑和回滚要使用相同位置。备份包含 `files.tar.gz`、`repo.bundle`、`manifest.json`、`mapping.json` 和 `migration.json`。迁移会验证文件字节、原权限清单和 Git bundle 的可恢复性。仓库中已修改或未跟踪的常规业务文件也进入私有备份。凭据文件留在原有位置。
@@ -27,7 +29,7 @@ psycho-frame workflow migrate --detach --resume <id> --json
 psycho-frame workflow migrate --detach --rollback <id> --json
 ```
 
-操作日志保存原新标识，平台写入结果未知时按源标识回读。远端同名内容冲突或本地发生后续编辑时，命令报告冲突并保护现有内容。强制终止进程后，确认原进程已退出再移除 Git 私有目录中的 `psycho-frame/migrate.lock` 与备份父目录内对应的 `<id>.lock`。语法错误退出 2。阻塞或执行错误退出 1。预览无阻塞、执行完成及重复确认退出 0。使用 `--json` 时，失败诊断和正常结果均进入 stdout。
+操作日志保存原新标识，平台写入结果未知时按源标识回读。远端同名内容冲突或本地发生后续编辑时，命令报告冲突并保护现有内容。旧备份里的 pnpm 清理计划与当前版本生成的结果不一致时，先回滚再重新预览。强制终止进程后，确认原进程已退出再移除 Git 私有目录中的 `psycho-frame/migrate.lock` 与备份父目录内对应的 `<id>.lock`。语法错误退出 2。阻塞或执行错误退出 1。预览无阻塞、执行完成及重复确认退出 0。使用 `--json` 时，失败诊断和正常结果均进入 stdout。
 
 ## 恢复与重新接入
 
