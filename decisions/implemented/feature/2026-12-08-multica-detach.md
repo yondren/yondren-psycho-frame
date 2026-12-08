@@ -18,4 +18,4 @@ Status: implemented
 
 ## Consequences
 
-现有双模式命令和离线 CLI 保持兼容。维护者通过[迁移手册](../../../docs/multica-detach.md)审查保留路径、独立门禁和历史记录，随后登记 Multica 项目上下文。候选包使用 0.8.0-rc.3，接受 Issue 正文末尾的 Multica `!file` 附件行，并通过下载核对文件名与 SHA-256。Docs 回读先核对非空行内容，再验证空行或行首缩进变化前后的 Markdown 结构。解析器为随 CLI 打包的 Marked 15.0.12（MIT），源自其 npm 发布包的 `lib/marked.esm.js`，移除了 source map 引用。旧备份继续使用原计划 ID 和已创建的记录。
+现有双模式命令和离线 CLI 保持兼容。维护者通过[迁移手册](../../../docs/multica-detach.md)审查保留路径、独立门禁和历史记录，随后登记 Multica 项目上下文。候选包 0.8.0-rc.4 接受 Issue 正文末尾的 Multica `!file` 附件行，并通过下载核对文件名与 SHA-256。Docs 回读比较 Markdown 解析结果，接受普通文本实体和列表续行等价缩进，核对链接目标、列表结构和代码内容。CLI 内置 markdown-it 14.3.2，使用 npm 发布包的 `dist/markdown-it.js`，移除了 source map 引用，许可证随包分发。旧备份继续使用原计划 ID 和已创建的记录。

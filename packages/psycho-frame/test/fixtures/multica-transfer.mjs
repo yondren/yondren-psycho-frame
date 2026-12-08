@@ -46,6 +46,7 @@ if (command === 'create' && state.fail === 'issue create before write' && resour
     if (row.title === 'decisions/README.md' && state.normalizeDecisionDoc) {
       row.content = row.content.replace('\n\n- Second', '\n- Second')
         .replace(/^ {2}(Continuation .*)$/gm, '$1')
+        .replace('A > B', 'A &gt; B').replace(/^ {3}((?:Extra|Another) detail)$/gm, ' $1')
     }
     save()
     if (row.title === 'decisions/README.md' && state.fail === 'decision update after write') fail()

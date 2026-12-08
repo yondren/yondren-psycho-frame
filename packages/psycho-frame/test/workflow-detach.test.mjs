@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { gitFixture, gitIn, taskText, tempDir, write } from './helpers.mjs'
 import { describe } from '../src/workflow-detach-backup.mjs'
+import { matchesDocBody } from '../src/workflow-detach-docs.mjs'
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url))
 const mockSource = fileURLToPath(new URL('./fixtures/multica-transfer.mjs', import.meta.url))
@@ -216,6 +217,20 @@ test('detach verifies Multica file markers and resumes with the original Issue, 
   assert.equal(fs.existsSync(path.join(root, attachmentPath)), false)
 })
 
+test('Docs verifier accepts equivalent escaping in ordinary Markdown text', () => {
+  assert.equal(matchesDocBody('A &gt; B', 'A > B'), true)
+  assert.equal(matchesDocBody('`A`&gt;`B`', '`A`>`B`'), true)
+  assert.equal(matchesDocBody('&gt; Quote', '> Quote'), false)
+  assert.equal(matchesDocBody('[link][ref]\n\n[ref]: /two', '[link][ref]\n\n[ref]: /one'), false)
+  assert.equal(matchesDocBody('~~~\na &gt; b\n~~~', '~~~\na > b\n~~~'), false)
+})
+
+test('Docs verifier accepts equivalent ordered list continuation indentation', () => {
+  assert.equal(matchesDocBody('1. First\n continuation\n2. Second\n next',
+    '1. First\n   continuation\n2. Second\n   next'), true)
+  assert.equal(matchesDocBody('1. First\n2. Second', '1. First\n   2. Second'), false)
+})
+
 test('detach resumes after equivalent Docs formatting and rejects content or structural loss before cleanup', t => {
   const previousCli = process.env.PF_DETACH_RC2_CLI
   const { root, state, options, invoke } = setup(t, '0.7.0-rc.0', {
@@ -227,7 +242,8 @@ test('detach resumes after equivalent Docs formatting and rejects content or str
   const source = '# Decisions\n\n- First [doc](../docs/a.md)\n' +
     '  Continuation one\n  Continuation two\n\n- Second [doc](../docs/b.md)\n' +
     '  Continuation three\n  - Nested item\n\n- Third item\n\n' +
-    'Required body.\n\n~~~python\nif True:\n    print("nested")\n\nprint("done")\n~~~\n'
+    'Required body. A > B\n\n1. One\n   Extra detail\n2. Two\n   Another detail\n\n' +
+    '~~~python\nif score > 0:\n    print("nested")\n\nprint("done")\n~~~\n'
   const sourceFile = write(root, 'decisions/README.md', source)
   options.push('--remove', 'decisions/README.md')
   const before = gitIn(root, 'status', '--porcelain=v1')
@@ -240,18 +256,20 @@ test('detach resumes after equivalent Docs formatting and rejects content or str
   assert.equal(doc.revision, 2)
   assert.match(doc.content, /\nContinuation one\nContinuation two\n- Second/)
   assert.match(doc.content, /\nContinuation three\n  - Nested item/)
+  assert.match(doc.content, /A &gt; B\n\n1\. One\n Extra detail/)
   assert.match(doc.content, /\(mention:\/\/doc\//)
   assert.ok(failed.mapping.tasks.blocked.attachments['reports/blocked/result.bin'])
   assert.equal(existing.docs.length, preview.documents.length)
 
   const resume = ['--resume', preview.id]
   const regressions = [
-    ['missing body', doc.content.replace('Required body.\n\n', '')],
+    ['missing body', doc.content.replace('Required body. A &gt; B\n\n', '')],
     ['changed link target', doc.content.replace('mention://doc/', 'mention://issue/')],
     ['flattened child', doc.content.replace('  - Nested item', '- Nested item')],
     ['new paragraph break', doc.content.replace('\nContinuation two', '\n\nContinuation two')],
     ['lost code indentation', doc.content.replace('    print', 'print')],
     ['lost blank line in code', doc.content.replace('\n\nprint("done")', '\nprint("done")')],
+    ['changed code entity', doc.content.replace('if score > 0', 'if score &gt; 0')],
   ]
   for (const [label, content] of regressions) {
     assert.notEqual(content, doc.content, label)
