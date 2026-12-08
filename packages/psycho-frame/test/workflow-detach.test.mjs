@@ -20,8 +20,7 @@ function setup(t, version) {
     fs.rmSync(temp, { recursive: true, force: true })
   })
   const mock = path.join(temp, 'multica')
-  fs.copyFileSync(mockSource, mock)
-  fs.chmodSync(mock, 0o755)
+  fs.writeFileSync(mock, '#!/bin/sh\nexec "$PF_DETACH_NODE" "$PF_DETACH_FIXTURE" "$@"\n', { mode: 0o755 })
   const state = path.join(temp, 'platform.json')
   fs.writeFileSync(state, JSON.stringify({ project, workspace, folders: [{ id: folder, workspace_id: workspace }],
     issues: [], docs: [], skills: [], attachments: {}, fail: 'issue create before write', failures: [] }))
@@ -79,6 +78,7 @@ function setup(t, version) {
 
   const run = (args, cwd = root) => spawnSync(process.execPath, [cli, ...args], {
     cwd, encoding: 'utf8', env: { ...process.env, MULTICA_CLI_PATH: mock, MULTICA_WORKSPACE_ID: workspace,
+      PF_DETACH_NODE: process.execPath, PF_DETACH_FIXTURE: mockSource,
       PF_DETACH_MOCK_STATE: state, PSYCHO_FRAME_NO_UPDATE_CHECK: '1' },
   })
   const invoke = (args, code) => {
