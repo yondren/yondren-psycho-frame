@@ -18,4 +18,4 @@ Status: implemented
 
 ## Consequences
 
-现有双模式命令和离线 CLI 保持兼容。维护者通过[迁移手册](../../../docs/multica-detach.md)审查保留路径、独立门禁和历史记录，随后登记 Multica 项目上下文。候选包使用 0.8.0-rc.1。
+现有双模式命令和离线 CLI 保持兼容。维护者通过[迁移手册](../../../docs/multica-detach.md)审查保留路径、独立门禁和历史记录，随后登记 Multica 项目上下文。候选包使用 0.8.0-rc.2，接受 Issue 正文末尾的 Multica `!file` 附件行，并通过下载核对文件名与 SHA-256。rc.1 的备份继续使用原计划 ID 和已创建的记录。

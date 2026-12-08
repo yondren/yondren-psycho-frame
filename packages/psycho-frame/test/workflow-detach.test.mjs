@@ -13,7 +13,7 @@ const workspace = '10000000-0000-0000-0000-000000000001'
 const project = '10000000-0000-0000-0000-000000000002'
 const folder = '10000000-0000-0000-0000-000000000003'
 
-function setup(t, version) {
+function setup(t, version, { fileMarkers = false, fail = 'issue create before write' } = {}) {
   const root = fs.realpathSync(gitFixture())
   const temp = fs.realpathSync(tempDir())
   t.after(() => {
@@ -24,7 +24,7 @@ function setup(t, version) {
   fs.writeFileSync(mock, '#!/bin/sh\nexec "$PF_DETACH_NODE" "$PF_DETACH_FIXTURE" "$@"\n', { mode: 0o755 })
   const state = path.join(temp, 'platform.json')
   fs.writeFileSync(state, JSON.stringify({ project, workspace, folders: [{ id: folder, workspace_id: workspace }],
-    issues: [], docs: [], skills: [], attachments: {}, fail: 'issue create before write', failures: [] }))
+    issues: [], docs: [], skills: [], attachments: {}, fileMarkers, fail }))
 
   const backup = path.join(temp, 'backups')
   const standard = ['workflow', 'migrate', '--detach', '--json', '--backup-dir', backup]
@@ -77,13 +77,13 @@ function setup(t, version) {
   gitIn(root, 'branch', 'blocked')
   write(root, 'uncommitted.txt', 'business work in progress\n')
 
-  const run = (args, cwd = root) => spawnSync(process.execPath, [cli, ...args], {
+  const run = (args, cwd = root, entry = cli) => spawnSync(process.execPath, [entry, ...args], {
     cwd, encoding: 'utf8', env: { ...process.env, MULTICA_CLI_PATH: mock, MULTICA_WORKSPACE_ID: workspace,
       PF_DETACH_NODE: process.execPath, PF_DETACH_FIXTURE: mockSource,
       PF_DETACH_MOCK_STATE: state, PSYCHO_FRAME_NO_UPDATE_CHECK: '1' },
   })
-  const invoke = (args, code) => {
-    const result = run([...standard, ...args])
+  const invoke = (args, code, entry) => {
+    const result = run([...standard, ...args], root, entry)
     assert.equal(result.status, code, result.stdout + result.stderr)
     assert.equal(result.stderr, '')
     return JSON.parse(result.stdout)
@@ -159,6 +159,62 @@ for (const version of ['0.6.0', '0.7.0-rc.0']) {
     assert.equal(JSON.parse(fs.readFileSync(state)).issues.length, 5)
   })
 }
+
+test('detach verifies Multica file markers and resumes with the original Issue, Docs and attachment', t => {
+  const previousCli = process.env.PF_DETACH_RC1_CLI
+  const { root, state, options, invoke } = setup(t, '0.6.0', {
+    fileMarkers: true,
+    fail: previousCli ? null : 'attachment download corrupt once',
+  })
+  const attachmentPath = 'reports/blocked/results.json'
+  fs.renameSync(path.join(root, 'reports/blocked/result.bin'), path.join(root, attachmentPath))
+  write(root, attachmentPath, '{"result":"passed"}\n')
+  write(root, 'reports/blocked.md', '# Report\n\n[Evidence](blocked/results.json)\n')
+
+  const preview = invoke([...options, '--dry-run'], 0, previousCli)
+  const failed = invoke([...options, '--apply', preview.id], 1, previousCli)
+  assert.equal(failed.phase, 'backed-up')
+  assert.match(failed.error, previousCli ? /Issue 归属、分派或正文存在冲突：blocked/
+    : /附件字节不匹配：reports\/blocked\/results\.json/)
+  const existing = JSON.parse(fs.readFileSync(state, 'utf8'))
+  const issue = existing.issues.find(row => row.status === 'blocked')
+  assert.ok(Object.keys(failed.mapping.docs).length)
+  assert.equal(failed.mapping.tasks.blocked, undefined)
+  const [attachmentId] = Object.keys(existing.attachments)
+  assert.ok(attachmentId)
+  const marker = '!file[results.json](https://multica.ai/api/attachments/' + attachmentId + '/download)'
+  assert.ok(issue.description.endsWith('\n\n' + marker))
+
+  const writePlatform = value => fs.writeFileSync(state, JSON.stringify(value))
+  const changed = structuredClone(existing)
+  const changedIssue = changed.issues.find(row => row.id === issue.id)
+  changedIssue.description = changedIssue.description.replace('# Report', '# Edited report')
+  writePlatform(changed)
+  const resume = ['--resume', preview.id]
+  assert.match(invoke(resume, 1).error, /Issue 归属、分派或正文存在冲突：blocked/)
+
+  changedIssue.description = issue.description.slice(0, -marker.length).trimEnd() + marker
+  writePlatform(changed)
+  assert.match(invoke(resume, 1).error, /Issue 归属、分派或正文存在冲突：blocked/)
+
+  changedIssue.description = issue.description
+  changed.attachments[attachmentId].data = Buffer.from('{"result":"changed"}\n').toString('base64')
+  writePlatform(changed)
+  assert.match(invoke(resume, 1).error, /附件字节不匹配：reports\/blocked\/results\.json/)
+  assert.ok(fs.existsSync(path.join(root, attachmentPath)))
+
+  writePlatform(existing)
+  const complete = invoke(resume, 0)
+  assert.equal(complete.phase, 'complete')
+  assert.deepEqual(complete.mapping.docs, failed.mapping.docs)
+  assert.equal(complete.mapping.tasks.blocked.id, issue.id)
+  assert.deepEqual(complete.mapping.tasks.blocked.attachments, { [attachmentPath]: attachmentId })
+  const platform = JSON.parse(fs.readFileSync(state, 'utf8'))
+  assert.equal(platform.issues.length, preview.tasks.length)
+  assert.equal(platform.docs.length, preview.documents.length + 1)
+  assert.deepEqual(platform.attachments, existing.attachments)
+  assert.equal(fs.existsSync(path.join(root, attachmentPath)), false)
+})
 
 test('detach keeps nonempty pnpm mappings separated by blank lines', t => {
   const { root, backup, options, invoke } = setup(t, '0.6.0')

@@ -149,12 +149,10 @@ function attachmentIds(text) {
     .map(match => match[1]).filter(id => UUID.test(id))
 }
 
-function verifyAttachments(root, target, row, expected, scratch) {
-  if (!expected.length) return {}
-  const matches = [...new Set(attachmentIds(row.description))]
-  if (matches.length < expected.length) throw new Error('Issue 附件回读缺失：' + row.identifier)
+function verifyAttachments(root, target, issueKey, expected, ids, scratch) {
+  if (ids.size < expected.length) throw new Error('Issue 附件回读缺失：' + issueKey)
   const available = new Map()
-  for (const id of matches) {
+  for (const id of ids) {
     const dir = fs.mkdtempSync(path.join(scratch, 'download-'))
     execFileSync(process.env.MULTICA_CLI_PATH || 'multica', ['--workspace-id', target.workspace,
       'attachment', 'download', id, '--output-dir', dir], { cwd: root, stdio: 'ignore', timeout: 30000 })
@@ -172,11 +170,22 @@ function verifyAttachments(root, target, row, expected, scratch) {
 }
 
 function verifyTaskBody(actual, expected, attachments) {
-  if (!attachments.length) return actual.trimEnd() === expected.trimEnd()
   const body = expected.trimEnd()
-  if (!actual.startsWith(body)) return false
-  return actual.slice(body.length).split('\n').every(line =>
-    !line.trim() || (/^\s*!?\[[^\]]*\]\([^)]+\)\s*$/.test(line) && attachmentIds(line).length > 0))
+  const ids = new Set()
+  if (!attachments.length) return actual.trimEnd() === body ? ids : null
+  if (!actual.startsWith(body)) return null
+  // Multica appends file markers on separate lines after the submitted body.
+  const suffix = actual.slice(body.length)
+  if (!suffix.trim()) return ids
+  if (!/^[ \t]*\r?\n/.test(suffix)) return null
+  for (const line of suffix.split('\n')) {
+    if (!line.trim()) continue
+    const link = /^\s*(?:!file|!)?\[(?:\\.|[^\]\\])*\]\(([^)\s]+)\)\s*$/.exec(line)
+    const found = link ? attachmentIds(link[1]) : []
+    if (found.length !== 1) return null
+    ids.add(found[0])
+  }
+  return ids
 }
 
 function importTasks(root, record, target, read, scratch, save) {
@@ -208,19 +217,21 @@ function importTasks(root, record, target, read, scratch, save) {
     const get = () => target.call('issue', 'get', found.id)
     let row = get()
     const verify = () => {
+      const ids = typeof row.description === 'string' ? verifyTaskBody(row.description, expected, task.attachments) : null
       if (row.id !== found.id || row.workspace_id !== target.workspace || row.project_id !== target.project ||
-          row.assignee_id || typeof row.description !== 'string' || row.title !== task.title || !verifyTaskBody(row.description, expected, task.attachments)) {
+          row.assignee_id || row.title !== task.title || !ids) {
         throw new Error('Issue 归属、分派或正文存在冲突：' + task.key)
       }
+      return ids
     }
-    verify()
+    let ids = verify()
     if (row.status !== task.mappedStatus && record.pendingStatuses[task.key] === row.status) {
       target.call('issue', 'update', row.id, '--status', task.mappedStatus, '--no-start')
       row = get()
-      verify()
+      ids = verify()
     }
     if (row.status !== task.mappedStatus) throw new Error('Issue 状态回读不一致：' + task.key)
-    const attachments = verifyAttachments(root, target, row, task.attachments, scratch)
+    const attachments = verifyAttachments(root, target, row.identifier, task.attachments, ids, scratch)
     record.mapping.tasks[task.key] = { id: row.id, key: row.identifier, attachments }
     delete record.pendingStatuses[task.key]
     save()

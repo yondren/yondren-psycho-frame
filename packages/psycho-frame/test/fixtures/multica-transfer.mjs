@@ -58,7 +58,9 @@ if (command === 'create' && state.fail === 'issue create before write' && resour
       const label = path.basename(attachment)
       const id = randomUUID()
       state.attachments[id] = { name: label, data: fs.readFileSync(attachment).toString('base64') }
-      description += '\n[' + label + '](attachment://' + id + ')\n'
+      description += state.fileMarkers
+        ? '\n\n!file[' + label + '](https://multica.ai/api/attachments/' + id + '/download)'
+        : '\n[' + label + '](attachment://' + id + ')\n'
     }
     const issue = owned({ title: value('--title'), project_id: value('--project'), status: value('--status'),
       identifier: 'MIG-' + (state.issues.length + 1), description, assignee_id: null })
@@ -76,7 +78,13 @@ if (command === 'create' && state.fail === 'issue create before write' && resour
   } else fail()
 } else if (resource === 'attachment' && command === 'download') {
   const row = state.attachments[subcommand]
-  fs.writeFileSync(path.join(value('--output-dir'), row.name), Buffer.from(row.data, 'base64'))
+  let bytes = Buffer.from(row.data, 'base64')
+  if (state.fail === 'attachment download corrupt once') {
+    delete state.fail
+    save()
+    bytes = Buffer.concat([bytes, Buffer.from('corrupt')])
+  }
+  fs.writeFileSync(path.join(value('--output-dir'), row.name), bytes)
 } else if (resource === 'skill') {
   if (command === 'list') emit(state.skills)
   else if (command === 'get') emit(state.skills.find(item => item.id === subcommand))
