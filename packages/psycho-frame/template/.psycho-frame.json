@@ -1,4 +1,5 @@
 {
+  "workflow": { "schemaVersion": 1, "mode": "local" },
   "decisionClasses": [
     "feature",
     "bug-fix",

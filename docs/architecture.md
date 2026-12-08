@@ -5,6 +5,8 @@
 
 ## 组成
 
+工作流配置与开工入口见 [仓库工作流](workflows.md)。
+
 - 产品层：[packages/psycho-frame](../packages/psycho-frame/README.md)（门禁 verify-docs/
   change-scope + CLI + 模板 template/）、
   [packages/create-yondren-psycho-frame](../packages/create-yondren-psycho-frame/README.md)
@@ -19,8 +21,7 @@
 
 ## 流转
 
-任务 → worktree → 编码/文档 → change-scope 取改动面 → 最窄验证 → 决策记录 + 报告 →
-`pnpm verify:docs` → 提交（含 task_key）→ merge-forward 合流。
+开工 → 编码与文档 → 验证改动面 → 记录决策与证据 → [提交审查](cookbook/submit-pr.md)。
 
 ## 扩展点
 
@@ -52,4 +53,3 @@
 - 高频操作沉淀为 `.agents/skills/<name>/SKILL.md`。
 - 测试在 `packages/psycho-frame/test/`（node:test，零依赖）；CI 在 Node 18.20/22 上跑
   verify --ci + doctor + test（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）。
-- 全量门禁矩阵归 CI；本地只跑改动面匹配的检查。

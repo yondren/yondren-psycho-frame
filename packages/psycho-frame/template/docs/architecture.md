@@ -4,6 +4,8 @@
 
 ## 组成
 
+工作流配置与开工入口见 [仓库工作流](workflows.md)。
+
 - 知识层：`docs/`（当前事实）、`decisions/`（理由）、`tasks/`（状态）、`reports/`（过程）。
 - 业务层：`apps/`（可选；pnpm workspace 或任意技术栈，模块契约写模块 README）。
 - 指令层：根 `AGENTS.md` + 子树 `AGENTS.md`，Agent 按当前目录自动收到对应规则。

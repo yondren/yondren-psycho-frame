@@ -5,6 +5,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { execFileSync } from 'node:child_process'
+import { readWorkflow } from './workflow.mjs'
+import { parseOptions, runWorkflow, scaffoldOptions, doctorOptions, checkMultica } from './workflow-command.mjs'
 import { fileURLToPath } from 'node:url'
 import { verifyDocs } from './verify-docs.mjs'
 import { run as runScope } from './change-scope.mjs'
@@ -49,7 +51,7 @@ const USAGE = `psycho-frame ${version} — 见山处（Yondren）精神力骨架
 用法: psycho-frame <命令> [参数]
 
 命令:
-  verify [--json] [--ci] [--base <ref>]
+  verify [--json] [--ci] [--base <ref> | --event <name> --event-file <file>]
                     文档门禁：链接/锚点、决策格式、任务头字段、字数预算、工作模式取值；
                     destroy=on 时追加毁灭门禁（worktree 纪律、决策记录、task_key、凭据扫描、
                     destroyChecks 全量矩阵），此时 --base 必须显式提供；--json 输出机器可读结果
@@ -79,7 +81,8 @@ const USAGE = `psycho-frame ${version} — 见山处（Yondren）精神力骨架
                     其余安装方式打印对应指引；加 --check 只查询（退出码 0=最新、1=落后）
   init [目录]       新项目脚手架（目标目录须为空，默认 .）
   adopt [目录]      旧项目采纳：只增不改，绝不覆盖既有文件（默认 .）
-  doctor [目录]     结构漂移检查（默认 Git 根，无 Git 时为 .）
+  doctor [目录] [--multica --issue <id>]  配置与结构检查
+  workflow show|check|migrate  仓库工作流与迁移
   help [命令]       无参数打印本用法总览；带命令名打印该命令专属帮助
   version           输出版本号（等价 --version / -v）
 
@@ -126,7 +129,7 @@ const COMMAND_HELP = {
 
 退出码: 0（成功）；2（未知命令名）
 `,
-  verify: `psycho-frame verify [--json] [--ci] [--base <ref>]
+  verify: `psycho-frame verify [--json] [--ci] [--base <ref> | --event <name> --event-file <file>]
 
 文档门禁：链接/锚点、决策结构与格式、任务头字段、字数预算、工作模式取值。
 仓库根 = cwd 的 git toplevel（无 git 时回退 cwd）。--json 输出
@@ -250,25 +253,36 @@ CLI 自身升级：查询 npm registry；npm 全局安装自动升级到最新�
 
 退出码: 0（最新或成功）；1（--check 发现新版）；2（查询失败）
 `,
-  init: `psycho-frame init [目录]
+  workflow: `psycho-frame workflow show [--json]
+psycho-frame workflow check --issue <UUID|key> [--workspace <UUID> --project <UUID> --remote <name>] [--json]
+psycho-frame workflow migrate --to local|multica --dry-run|--apply <id> [参数] [--json]
+psycho-frame workflow migrate --resume <id> | --rollback <id>
+
+Multica 目标参数: --repo --base-branch --issue-prefix --workspace --project [--remote] [--issue]。
+迁移选项: --from-template <发布包 template/> --handoff <JSON> --keep <路径> --cli-package <版本|file:tarball> --add-repo-resource。
+退出码: 0（成功）；1（校验或迁移失败）；2（参数非法）
+`,
+  init: `psycho-frame init [目录] [--workflow local|multica]
 
 新项目脚手架：生成知识四层 + AGENTS.md + 配置。目标目录须为空（默认 .）。
+Multica 目标参数: --repo --base-branch --issue-prefix --workspace --project。
 
 示例:
   psycho-frame init my-project
 
 退出码: 0（成功）；1（目标目录非空）；2（参数非法）
 `,
-  adopt: `psycho-frame adopt [目录]
+  adopt: `psycho-frame adopt [目录] [--workflow local|multica]
 
 旧项目采纳：add-only，已存在的文件跳过并报告，绝不覆盖（默认 .）。
+Multica 目标参数同 init。已有 .psycho-frame.json 时使用 workflow migrate。
 
 示例:
   psycho-frame adopt .
 
 退出码: 0（成功）；2（参数非法）
 `,
-  doctor: `psycho-frame doctor [目录]
+  doctor: `psycho-frame doctor [目录] [--multica --issue <UUID|key> --workspace <UUID> --project <UUID> --remote <name>] [--json]
 
 结构漂移检查：必需文件、配置、脚本（默认 .）。
 
@@ -321,7 +335,7 @@ if (cmd === '--version' || cmd === '-v' || cmd === 'version') {
 
 // 自动版本检查：交互终端下同步读缓存（命中新版即提示），缓存缺失/过期时后台子进程
 // 静默刷新（不阻塞命令、不改变退出码）；help/version/--version/self-upgrade 不参与。
-if (cmd !== 'self-upgrade') {
+if (cmd !== 'self-upgrade' && cmd !== 'workflow') {
   const cacheFile = defaultCacheFile()
   const isTTY = Boolean(process.stderr.isTTY)
   const { stale } = notifyUpdate({
@@ -340,38 +354,23 @@ function resolveRoot() {
   return gitToplevel(process.cwd()) ?? process.cwd()
 }
 
-// init/adopt/doctor 只接受至多一个目录参数：未知选项与多余参数一律退出码 2，
-// 不接受以 - 开头的目标目录（需要时写 ./-dir）。
-function singleTargetArg(cmdName) {
-  const unknown = rest.find(a => a.startsWith('-'))
-  if (unknown !== undefined) {
-    console.error(`psycho-frame ${cmdName}: 未知参数 "${unknown}"\n\n${USAGE}`)
-    process.exit(2)
-  }
-  if (rest.length > 1) {
-    console.error(`psycho-frame ${cmdName}: 最多提供一个目录参数\n\n${USAGE}`)
-    process.exit(2)
-  }
-  return rest[0] ?? '.'
-}
-
 switch (cmd) {
   case 'verify': {
-    const json = rest.includes('--json')
-    const ci = rest.includes('--ci')
-    const baseAt = rest.indexOf('--base')
-    const base = baseAt === -1 ? undefined : rest[baseAt + 1]
-    if (baseAt !== -1 && (base === undefined || base.startsWith('-'))) {
-      console.error(`psycho-frame verify: --base 需要一个 ref\n\n${USAGE}`)
+    let options
+    try {
+      options = parseOptions(rest, {
+        json: { type: 'boolean' }, ci: { type: 'boolean' }, base: { type: 'string' },
+        event: { type: 'string' }, 'event-file': { type: 'string' },
+      }).values
+      if (options.base?.startsWith('-')) throw new Error('--base 需要一个 ref')
+      if ((options.event || options['event-file']) && (!options.ci || !options.event || !options['event-file'] || options.base)) {
+        throw new Error('--event 与 --event-file 须一同用于 --ci')
+      }
+    } catch (e) {
+      console.error('psycho-frame verify: ' + e.message)
       process.exit(2)
     }
-    const consumed = new Set(['--json', '--ci', '--base'])
-    if (base !== undefined) consumed.add(base)
-    const unknown = rest.filter(a => !consumed.has(a))
-    if (unknown.length > 0) {
-      console.error(`psycho-frame verify: 未知参数 "${unknown[0]}"\n\n${USAGE}`)
-      process.exit(2)
-    }
+    const { json = false, ci = false, base, event, 'event-file': eventFile } = options
     const root = resolveRoot()
     let result
     try {
@@ -392,7 +391,7 @@ switch (cmd) {
     let notes = []
     if (destroy || ci) {
       try {
-        const gate = ci ? ciGate(root, { base }) : destroyGate(root, { base })
+        const gate = ci ? ciGate(root, { base, event, eventFile }) : destroyGate(root, { base })
         errors.push(...gate.errors)
         checks = gate.checks
         notes = gate.notes
@@ -467,8 +466,17 @@ switch (cmd) {
     }
     break
   }
+  case 'workflow':
+    process.exitCode = runWorkflow(resolveRoot(), rest)
+    break
   case 'task': {
     const root = resolveRoot()
+    try {
+      if (readWorkflow(root).mode === 'multica') throw new Error('请从 Multica Issue 和平台 checkout 开工；用 doctor --multica 校验绑定')
+    } catch (e) {
+      console.error(e.message)
+      process.exit(1)
+    }
     const sub = rest[0]
     if (sub === 'start') {
       let key
@@ -624,14 +632,43 @@ switch (cmd) {
   }
   case 'init':
   case 'adopt': {
-    const r = scaffold({ target: singleTargetArg(cmd), mode: cmd })
-    if (r.exitCode !== 0) process.exit(r.exitCode)
+    let options
+    try {
+      options = scaffoldOptions(rest, process.cwd(), cmd)
+    } catch (e) {
+      console.error('psycho-frame ' + cmd + ': ' + e.message)
+      process.exit(e.code?.startsWith('ERR_PARSE_ARGS') || e.code === 'EARGS' ? 2 : 1)
+    }
+    const result = scaffold({ target: options.target, workflow: options.workflow, mode: cmd })
+    process.exitCode = result.exitCode
+    if (result.exitCode === 0 && options.checked) {
+      console.log('已校验 Multica project ' + options.checked.project + '，GitHub 基线 ' + options.checked.baseSha)
+    }
     break
   }
   case 'doctor': {
-    const target = singleTargetArg(cmd)
-    const r = doctor({ target, ...(rest.length ? {} : { cwd: resolveRoot() }) })
-    if (r.exitCode !== 0) process.exit(r.exitCode)
+    let options
+    try {
+      options = doctorOptions(rest)
+    } catch (e) {
+      console.error('psycho-frame doctor: ' + e.message)
+      process.exit(2)
+    }
+    const { explicit, values } = options
+    const root = explicit === undefined ? resolveRoot() : path.resolve(explicit)
+    const silent = values.json ? { stdout: () => {}, stderr: () => {} } : {}
+    const result = doctor({ cwd: root, ...silent })
+    let target
+    if (values.multica && !result.exitCode) {
+      try { target = checkMultica(root, values) } catch (e) {
+        result.issues.push(e.message)
+        result.exitCode = 1
+        if (!values.json) console.error(e.message)
+      }
+    }
+    if (values.json) console.log(JSON.stringify({ schemaVersion: 1, ok: result.exitCode === 0, ...result, target }, null, 2))
+    else if (target) console.log(JSON.stringify(target, null, 2))
+    process.exitCode = result.exitCode
     break
   }
   default:

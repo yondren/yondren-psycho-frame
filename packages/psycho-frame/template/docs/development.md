@@ -12,14 +12,13 @@
 ## 日常顺序
 
 1. 读 [architecture.md](architecture.md) 与相关 decisions/。
-2. 开工：`psycho-frame task start <task_key>` 一条命令登记任务（`IN_PROGRESS`）、建 worktree 与报告
+2. 按 [仓库工作流](workflows.md) 开工。Multica 使用 Issue 与平台分支。Local 使用 `psycho-frame task start <task_key>` 一条命令登记任务（`IN_PROGRESS`）、建 worktree 与报告
    占位并隔离 hooks（[cookbook/parallel-worktrees.md](cookbook/parallel-worktrees.md)）；微小改动
    （单点文案、无方案分歧）可跳过，但须在提交前补登记，且不写 reports/ 与决策记录。
 3. 编码 / 改文档。
 4. 验证：`pnpm change-scope --base <base-ref>` 取改动面，只跑覆盖该面的最窄检查。
-5. 同步：非平凡变更更新或新增 decisions/ 决策记录与 reports/<task_key>.md（微小改动豁免）。
-6. 门禁：`pnpm verify:docs` 通过后提交，提交信息含 task_key；完成顺序（含合流）见
-   [tasks/README.md](../tasks/README.md)。
+5. 更新决策，记录验证证据。Local 写入报告，Multica 写入 Issue。
+6. `pnpm verify:docs` 通过后提交，按 [submit-pr](cookbook/submit-pr.md) 交付。
 
 ## 门禁接入（既有项目）
 

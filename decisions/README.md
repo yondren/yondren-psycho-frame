@@ -1,5 +1,7 @@
 # 决策记录（Decision Notes）
 
+- [双模式仓库工作流](implemented/feature/2026-12-08-multica-workflow.md)。
+
 - [门禁与升级边界加固](implemented/testing/2026-09-21-project-assessment-hardening.md)。
 
 - [CLI 路径与版本合同](implemented/bug-fix/2026-09-21-cli-contract-alignment.md)。

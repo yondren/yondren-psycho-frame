@@ -7,9 +7,11 @@ import process from 'node:process'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { mergeCookbookIndex } from './template-merge.mjs'
-import { DEFAULT_WORK_MODE } from './work-mode.mjs'
+import { DEFAULT_WORK_MODE, readConfig } from './work-mode.mjs'
+import { workflowOf } from './workflow.mjs'
 
 const templateRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'template')
+const packageVersion = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 const GIT_BRANCH_LIMIT = 8
 
 // npm/pnpm pack 会丢弃名为 .gitignore 的文件且 npm install 会把它改名，故模板里存
@@ -77,7 +79,7 @@ export function skeletonDrift(root) {
   return { drift, missing }
 }
 
-export function scaffold({ target = '.', mode, cwd = process.cwd(), stdout = console.log, stderr = console.error }) {
+export function scaffold({ target = '.', mode, workflow, cwd = process.cwd(), stdout = console.log, stderr = console.error }) {
   const destRoot = path.resolve(cwd, target)
   if (!fs.existsSync(destRoot)) fs.mkdirSync(destRoot, { recursive: true })
   if (mode === 'init') {
@@ -100,7 +102,16 @@ export function scaffold({ target = '.', mode, cwd = process.cwd(), stdout = con
       continue
     }
     fs.mkdirSync(path.dirname(dest), { recursive: true })
-    const text = fs.readFileSync(src, 'utf8').replaceAll('{{PROJECT_NAME}}', projectName)
+    let text = fs.readFileSync(src, 'utf8').replaceAll('{{PROJECT_NAME}}', projectName)
+    if (rel === '.psycho-frame.json') {
+      const cfg = { ...JSON.parse(text), templateVersion: packageVersion }
+      if (workflow) cfg.workflow = workflow
+      text = JSON.stringify(cfg, null, 2) + '\n'
+    } else if (rel === 'package.json' && workflow?.mode === 'multica') {
+      const pkg = JSON.parse(text)
+      pkg.devDependencies['yondren-psycho-frame'] = packageVersion
+      text = JSON.stringify(pkg, null, 2) + '\n'
+    }
     fs.writeFileSync(dest, text)
     stdout(`[write] ${rel}`)
     written.push(rel)
@@ -186,9 +197,10 @@ export function doctor({ target = '.', cwd = process.cwd(), stdout = console.log
   if (fs.existsSync(configPath)) {
     let config = null
     try {
-      config = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+      config = readConfig(root)
+      workflowOf(config)
     } catch (e) {
-      issues.push(`.psycho-frame.json: JSON 解析失败: ${e.message}`)
+      issues.push(e.message)
     }
     if (config !== null && typeof config === 'object' && !Array.isArray(config) && config.workMode === undefined) {
       const defaults = Object.entries(DEFAULT_WORK_MODE).map(([k, v]) => `${k}=${v}`).join('，')

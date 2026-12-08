@@ -1,4 +1,11 @@
 {
+  "workflow": {
+    "schemaVersion": 1,
+    "mode": "multica",
+    "repo": "github.com/yondren/yondren-psycho-frame",
+    "baseBranch": "main",
+    "issuePrefix": "TRIT"
+  },
   "decisionClasses": [
     "feature",
     "bug-fix",

@@ -1,3 +1,4 @@
+import { workflowOf } from './workflow.mjs'
 // 文档门禁：链接与锚点可解析 + 决策记录结构与格式 + 任务头字段 + 常驻文档字数预算
 // + 工作模式取值。零依赖、单语言、轻量解析。仓库根由调用方（cli.mjs）确定；封闭集合
 // 与预算来自 <root>/.psycho-frame.json，缺省用内置值。
@@ -69,6 +70,7 @@ export function verifyDocs(root) {
   let webRoots
   try {
     cfg = readConfig(root)
+    workflowOf(cfg)
     decisionClasses = stringList(cfg, 'decisionClasses', DEFAULT_DECISION_CLASSES, '.psycho-frame.json')
     taskStatuses = stringList(cfg, 'taskStatuses', DEFAULT_TASK_STATUSES, '.psycho-frame.json')
     budgets = budgetsOf(cfg)

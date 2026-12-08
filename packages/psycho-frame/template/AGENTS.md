@@ -23,13 +23,9 @@
 - 新增、移动、重命名文档后同步更新所属索引；提交前跑 `pnpm verify:docs`（先 pnpm install 安装依赖）。
 
 ## 任务与并行
-- 任务状态真源在 tasks/（Git 内），开工前先登记任务并置 `IN_PROGRESS`。
-- 每个任务一个 git worktree：开工前 `psycho-frame task start <task_key>` 一条命令建分支、worktree、
-  任务卡与 hooks 隔离，`psycho-frame task check` 校验纪律；并行任务永不共享 checkout，流程见
-  [docs/cookbook/parallel-worktrees.md](docs/cookbook/parallel-worktrees.md)。
-- 提交信息必须包含 task_key；禁止 raw `--force` 推送，重写已推历史必须租约保护。
-- 提 issue / PR：正文结构与命令见 [docs/cookbook/submit-pr.md](docs/cookbook/submit-pr.md)（模板在
-  `.github/`）；agent 可以直接开单，但不自动合并、不自动关闭。
+开工前读 [仓库工作流](docs/workflows.md)。Local 用 `psycho-frame task start/check` 和
+[任务卡](tasks/README.md)。Multica 从 Issue 与平台 checkout 开工，先在线校验。
+两种模式共用 [submit-pr](docs/cookbook/submit-pr.md)。禁止 raw `--force` 推送。
 
 ## 验证
 本地只跑与改动面匹配的最窄验证：先 `pnpm change-scope --base <ref>` 取改动面，再选覆盖该面的检查；
