@@ -3,6 +3,7 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { readBinding, readWorkflow, validateTarget, workflowOf } from './workflow.mjs'
 import { createKnowledge, knowledgeMigration, readKnowledge } from './workflow-knowledge.mjs'
+import { detachWorkflow } from './workflow-detach.mjs'
 import { describePlan, executeMigration, migrationPlan } from './workflow-migrate.mjs'
 
 const string = { type: 'string' }
@@ -13,6 +14,13 @@ const migration = {
   ...config, ...online, to: string, 'from-template': string, 'cli-package': string, handoff: string,
   keep: { ...string, multiple: true }, 'add-repo-resource': boolean, 'dry-run': boolean,
   apply: string, resume: string, rollback: string,
+}
+
+const detach = {
+  to: string, detach: boolean, workspace: string, project: string, folder: string,
+  'from-template': string, 'status-map': string, 'backup-dir': string,
+  keep: { ...string, multiple: true }, remove: { ...string, multiple: true },
+  'dry-run': boolean, apply: string, resume: string, rollback: string,
 }
 
 export function parseOptions(args, options, allowPositionals = false) {
@@ -88,13 +96,23 @@ export function runWorkflow(root, args) {
   const [command, ...rest] = args
   if (command === 'knowledge') return runKnowledge(root, rest)
   let values
+  const fullMigration = command === 'migrate' && rest.includes('--detach')
   try {
     if (!['show', 'check', 'migrate'].includes(command)) throw new Error('可用子命令：show、check、migrate')
-    values = parseOptions(rest, { json: boolean, ...(command === 'migrate' ? migration : command === 'check' ? online : {}) }).values
+    values = parseOptions(rest, { json: boolean, ...(command === 'migrate' ? (fullMigration ? detach : migration) : command === 'check' ? online : {}) }).values
     if (command === 'migrate') {
       const actions = ['dry-run', 'apply', 'resume', 'rollback'].filter(name => values[name] !== undefined)
       if (actions.length !== 1) throw new Error('指定 --dry-run、--apply、--resume 或 --rollback 中的一项')
-      if (values.resume || values.rollback) {
+      if (actions.some(name => values[name] === '')) throw new Error('操作 ID 不能为空')
+      if (fullMigration) {
+        if (values.resume || values.rollback) {
+          if (Object.keys(values).some(name => !['json', 'detach', 'resume', 'rollback', 'backup-dir'].includes(name))) {
+            throw new Error('恢复和回滚沿用备份中的源和目标')
+          }
+        } else if (values.to !== 'multica' || !values.workspace || !values.project || !values.folder) {
+          throw new Error('完整迁移需要 --to multica、--workspace、--project 和 --folder')
+        }
+      } else if (values.resume || values.rollback) {
         if (Object.keys(values).some(name => !['json', 'resume', 'rollback'].includes(name))) {
           throw new Error('恢复和回滚沿用操作记录中的参数')
         }
@@ -117,6 +135,8 @@ export function runWorkflow(root, args) {
       result = { schemaVersion: 1, ok: true, workflow: readWorkflow(root) }
     } else if (command === 'check') {
       result = { schemaVersion: 1, ok: true, ...checkMultica(root, values) }
+    } else if (fullMigration) {
+      result = detachWorkflow(root, values)
     } else if (values.resume || values.rollback) {
       result = executeMigration(root, values.resume ?? values.rollback, { rollback: Boolean(values.rollback) })
     } else {

@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { execFileSync } from 'node:child_process'
-import { readWorkflow } from './workflow.mjs'
+import { gitStateDir, readWorkflow } from './workflow.mjs'
 import { parseOptions, runWorkflow, scaffoldOptions, doctorOptions, checkMultica } from './workflow-command.mjs'
 import { fileURLToPath } from 'node:url'
 import { verifyDocs } from './verify-docs.mjs'
@@ -82,7 +82,7 @@ const USAGE = `psycho-frame ${version} — 见山处（Yondren）精神力骨架
   init [目录]       新项目脚手架（目标目录须为空，默认 .）
   adopt [目录]      旧项目采纳：只增不改，绝不覆盖既有文件（默认 .）
   doctor [目录] [--multica --issue <id>]  配置与结构检查
-  workflow show|check|migrate|knowledge  仓库工作流与迁移
+  workflow show|check|migrate|knowledge  仓库工作流与完整迁移
   help [命令]       无参数打印本用法总览；带命令名打印该命令专属帮助
   version           输出版本号（等价 --version / -v）
 
@@ -261,11 +261,17 @@ CLI 自身升级：查询 npm registry；npm 全局安装自动升级到最新�
 psycho-frame workflow check --issue <UUID|key> [--workspace <UUID> --project <UUID> --remote <name>] [--json]
 psycho-frame workflow migrate --to local|multica --dry-run|--apply <id> [参数] [--json]
 psycho-frame workflow migrate --resume <id> | --rollback <id>
+psycho-frame workflow migrate --detach --to multica --workspace <UUID> --project <UUID> --folder <UUID>
+  (--dry-run | --apply <id>) [--from-template <path>] [--keep <path>] [--remove <path>]
+  [--status-map <file>] [--backup-dir <path>] [--json]
+psycho-frame workflow migrate --detach (--resume <id> | --rollback <id>) [--backup-dir <path>] [--json]
 psycho-frame workflow knowledge migrate --folder <UUID> --file <path> [--file <path>] --issue <id> --dry-run|--apply <id>
 psycho-frame workflow knowledge read <path> [--workspace <UUID>]
 psycho-frame workflow knowledge create --folder <UUID> --title <title> --content-file <path> --issue <id>
 
-Multica 目标参数: --repo --base-branch --issue-prefix --workspace --project [--remote] [--issue]。
+完整迁移先生成只读计划和备份，回读 Issue、Docs、Skills 后清理骨架。--keep、--remove 可重复。
+备份目录默认 ~/.psycho-frame-backups，须位于仓库之外。语法错误退出 2；执行失败或预览有阻塞退出 1。
+双模式 Multica 目标参数: --repo --base-branch --issue-prefix --workspace --project [--remote] [--issue]。
 迁移选项: --from-template <发布包 template/> --handoff <JSON> --keep <路径> --cli-package <版本|file:tarball> --add-repo-resource。
 退出码: 0（成功）；1（校验或迁移失败）；2（参数非法）
 `,
@@ -480,6 +486,10 @@ switch (cmd) {
     const root = resolveRoot()
     try {
       if (readWorkflow(root).mode === 'multica') throw new Error('请从 Multica Issue 和平台 checkout 开工；用 doctor --multica 校验绑定')
+      if (rest[0] === 'start' && !fs.existsSync(path.join(root, '.psycho-frame.json')) && gitToplevel(root) &&
+          fs.existsSync(path.join(gitStateDir(root), 'detached.json'))) {
+        throw new Error('此仓库已迁移至 Multica。需要本地任务时先执行 psycho-frame adopt')
+      }
     } catch (e) {
       console.error(e.message)
       process.exit(1)

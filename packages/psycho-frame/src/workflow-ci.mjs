@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
+import { readConfig } from './work-mode.mjs'
 import { githubRepo, git, readWorkflow, workflowOf } from './workflow.mjs'
 
 const SHA = /^[a-f0-9]{40}$/
@@ -69,8 +70,14 @@ export function githubRange(root, eventName, eventFile) {
     throw new Error('GitHub event 仓库与 workflow.repo 不一致')
   }
   if (branch !== multica.baseBranch) {
-    if (eventName === 'pull_request') throw new Error('PR 目标分支与 workflow.baseBranch 不一致')
-    return { skip: '仅检查配置基线分支的 push' }
+    if (eventName !== 'pull_request') return { skip: '仅检查配置基线分支的 push' }
+    const reviewBase = readConfig(root).stackedReviewBase
+    if (reviewBase?.ref !== branch || reviewBase?.sha !== base ||
+        !isDeepStrictEqual(baseWorkflow, headWorkflow) || baseWorkflow.mode !== 'multica') {
+      throw new Error('PR 目标分支须匹配 workflow.baseBranch 或显式固定的 stackedReviewBase')
+    }
+    try { git(root, ['merge-base', '--is-ancestor', base, head]) }
+    catch { throw new Error('堆叠 PR head 必须包含固定的评审基线') }
   }
   let issueKey
   if (eventName === 'pull_request') {

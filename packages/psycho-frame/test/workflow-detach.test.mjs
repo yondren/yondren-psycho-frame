@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { gitFixture, gitIn, taskText, tempDir, write } from './helpers.mjs'
+
+const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url))
+const mockSource = fileURLToPath(new URL('./fixtures/multica-transfer.mjs', import.meta.url))
+const workspace = '10000000-0000-0000-0000-000000000001'
+const project = '10000000-0000-0000-0000-000000000002'
+const folder = '10000000-0000-0000-0000-000000000003'
+
+function setup(t, version) {
+  const root = fs.realpathSync(gitFixture())
+  const temp = fs.realpathSync(tempDir())
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true })
+    fs.rmSync(temp, { recursive: true, force: true })
+  })
+  const mock = path.join(temp, 'multica')
+  fs.copyFileSync(mockSource, mock)
+  fs.chmodSync(mock, 0o755)
+  const state = path.join(temp, 'platform.json')
+  fs.writeFileSync(state, JSON.stringify({ project, workspace, folders: [{ id: folder, workspace_id: workspace }],
+    issues: [], docs: [], skills: [], attachments: {}, fail: 'issue create before write', failures: [] }))
+
+  const backup = path.join(temp, 'backups')
+  const standard = ['workflow', 'migrate', '--detach', '--json', '--backup-dir', backup]
+  const options = ['--to', 'multica', '--workspace', workspace, '--project', project, '--folder', folder,
+    '--keep', 'docs/business.md']
+  const legacyBase = version === '0.6.0' ? process.env.PF_DETACH_LEGACY_060 : process.env.PF_DETACH_LEGACY_070
+  if (legacyBase) {
+    const oldFiles = fs.readdirSync(path.join(legacyBase, 'template'), { withFileTypes: true })
+    for (const file of oldFiles) {
+      fs.cpSync(path.join(legacyBase, 'template', file.name),
+        path.join(root, file.name === 'gitignore' ? '.gitignore' : file.name), { recursive: true })
+    }
+    options.push('--from-template', path.join(legacyBase, 'template'))
+  }
+  const originalConfig = JSON.parse(fs.readFileSync(path.join(root, '.psycho-frame.json'), 'utf8'))
+  if (version === '0.6.0') {
+    delete originalConfig.workflow
+    delete originalConfig.templateVersion
+  } else {
+    originalConfig.workflow = { mode: 'multica', schemaVersion: 1, repo: 'github.com/sample/consumer',
+      baseBranch: 'main', issuePrefix: 'MIG' }
+    originalConfig.templateVersion = version
+  }
+  const cfg = write(root, '.psycho-frame.json', JSON.stringify(originalConfig))
+  fs.chmodSync(cfg, 0o640)
+  write(root, '.agents/skills/fixture/SKILL.md', '---\nname: fixture\ndescription: Test preset\n---\n# Fixture\n')
+  write(root, 'docs/business.md', '# Build input\n')
+  write(root, 'docs/a.md', '# Design\n\nRead [B](b.md).\n')
+  write(root, 'docs/b.md', '# Details\n\n[Historical task](../tasks/2026-01-01-blocked.md)\n')
+  write(root, 'reports/orphan.md', '# Unassociated report\n')
+  write(root, 'app.js', 'console.log("business executable")\n')
+  const statuses = { ready: 'NOT_STARTED', active: 'IN_PROGRESS', blocked: 'BLOCKED', deferred: 'DEFERRED', done: 'DONE' }
+  for (const [key, status] of Object.entries(statuses)) {
+    write(root, 'tasks/2026-01-01-' + key + '.md', taskText({ key, status, report: '../reports/' + key + '.md' }) +
+      '\n- reason: preserve justification for ' + status + '\n')
+    write(root, 'reports/' + key + '.md', '# Report\n\nHistory for ' + key + '\n' +
+      (key === 'blocked' ? '\n[Evidence](blocked/result.bin)\n' : ''))
+  }
+  write(root, 'reports/blocked/result.bin', Buffer.from([0, 1, 2, 255]))
+  const pkgFile = path.join(root, 'package.json')
+  const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'))
+  pkg.scripts.test = 'node app.js'
+  fs.writeFileSync(pkgFile, JSON.stringify(pkg, null, 2) + '\n')
+  write(root, 'pnpm-lock.yaml', 'lockfileVersion: \'9.0\'\n\nimporters:\n\n  .:\n    devDependencies:\n' +
+    '      yondren-psycho-frame:\n        specifier: 0.8.0-rc.0\n        version: 0.8.0-rc.0\n\npackages:\n\n' +
+    '  yondren-psycho-frame@0.8.0-rc.0:\n    resolution: {integrity: sha512-sample}\n\nsnapshots:\n\n  yondren-psycho-frame@0.8.0-rc.0: {}\n')
+  write(root, '.github/workflows/business.yml', 'name: business test\n')
+  gitIn(root, 'add', '-A')
+  gitIn(root, 'commit', '-qm', 'legacy source')
+  gitIn(root, 'branch', 'blocked')
+  write(root, 'uncommitted.txt', 'business work in progress\n')
+
+  const run = (args, cwd = root) => spawnSync(process.execPath, [cli, ...args], {
+    cwd, encoding: 'utf8', env: { ...process.env, MULTICA_CLI_PATH: mock, MULTICA_WORKSPACE_ID: workspace,
+      PF_DETACH_MOCK_STATE: state, PSYCHO_FRAME_NO_UPDATE_CHECK: '1' },
+  })
+  const invoke = (args, code) => {
+    const result = run([...standard, ...args])
+    assert.equal(result.status, code, result.stdout + result.stderr)
+    assert.equal(result.stderr, '')
+    return JSON.parse(result.stdout)
+  }
+  return { root, state, backup, options, invoke, run }
+}
+
+for (const version of ['0.6.0', '0.7.0-rc.0']) {
+  test('complete migration, restart and recovery from ' + version, t => {
+    const { root, state, backup, options, invoke, run } = setup(t, version)
+    const platformBefore = fs.readFileSync(state, 'utf8')
+    const gitBefore = gitIn(root, 'status', '--porcelain=v1')
+    const preview = invoke([...options, '--dry-run'], 0)
+    assert.equal(invoke([...options, '--dry-run'], 0).id, preview.id)
+    assert.equal(fs.existsSync(backup), false)
+    assert.equal(gitIn(root, 'status', '--porcelain=v1'), gitBefore)
+    assert.equal(fs.readFileSync(state, 'utf8'), platformBefore)
+    assert.equal(preview.tasks.length, 5)
+    assert.equal(preview.documents.find(row => row.path === 'reports/orphan.md').orphan, true)
+    assert.deepEqual(preview.tasks.find(task => task.key === 'blocked').attachments.map(entry => entry.path),
+      ['reports/blocked/result.bin'])
+
+    const failed = invoke([...options, '--apply', preview.id], 1)
+    assert.equal(failed.phase, 'backed-up')
+    assert.ok(fs.existsSync(path.join(root, '.psycho-frame.json')))
+    const complete = invoke(['--resume', preview.id], 0)
+    assert.equal(complete.phase, 'complete')
+    assert.equal(invoke([...options, '--apply', preview.id], 0).phase, 'unchanged')
+    const platform = JSON.parse(fs.readFileSync(state))
+    assert.equal(platform.issues.length, 5)
+    assert.deepEqual(platform.issues.map(row => row.status).sort(), ['backlog', 'blocked', 'done', 'in_progress', 'todo'])
+    assert.equal(platform.issues.every(row => !row.assignee_id), true)
+    assert.match(platform.issues.find(row => row.status === 'blocked').description, /preserve justification for BLOCKED/)
+    assert.match(platform.issues.find(row => row.status === 'blocked').description, /History for blocked/)
+    assert.match(platform.docs.find(row => row.title === 'docs/a.md').content, /mention:\/\/doc\//)
+    assert.match(platform.docs.find(row => row.title === 'docs/b.md').content, /mention:\/\/issue\//)
+    assert.ok(platform.skills.length)
+    assert.ok(complete.mapping.tasks.blocked.attachments['reports/blocked/result.bin'])
+    for (const name of ['.psycho-frame.json', 'AGENTS.md', 'tasks', 'reports', 'decisions', '.agents', '.github/workflows/ci.yml']) {
+      assert.equal(fs.existsSync(path.join(root, name)), false, name)
+    }
+    assert.ok(fs.existsSync(path.join(root, 'docs/business.md')))
+    assert.equal(run(['task', 'start', 'fresh-task']).status, 1)
+    assert.doesNotMatch(fs.readFileSync(path.join(root, 'pnpm-lock.yaml'), 'utf8'), /yondren-psycho-frame/)
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).scripts, { test: 'node app.js' })
+    assert.ok(fs.existsSync(path.join(root, '.github/workflows/business.yml')))
+    if (version === '0.6.0') {
+      const readopted = path.join(path.dirname(backup), 'readopted')
+      fs.cpSync(root, readopted, { recursive: true, filter: file => file !== path.join(root, '.git') })
+      gitIn(readopted, 'init', '--initial-branch=main')
+      gitIn(readopted, 'config', 'user.name', 'migration test')
+      gitIn(readopted, 'config', 'user.email', 'migration@example.com')
+      assert.equal(run(['adopt', '.'], readopted).status, 0)
+      gitIn(readopted, 'add', '-A')
+      gitIn(readopted, 'commit', '-qm', 're-adopt local')
+      const started = run(['task', 'start', 'fresh-task'], readopted)
+      assert.equal(started.status, 0, started.stdout + started.stderr)
+      assert.equal(run(['task', 'check', '--json'], readopted).status, 0)
+    }
+    const manifest = JSON.parse(fs.readFileSync(path.join(backup, preview.id, 'manifest.json')))
+    assert.ok(manifest.files['uncommitted.txt'])
+    assert.equal(manifest.files['.psycho-frame.json'].mode, 0o640)
+
+    write(root, 'package.json', '{"operator":true}\n')
+    assert.match(invoke(['--rollback', preview.id], 1).error, /package\.json/)
+    assert.ok(fs.existsSync(path.join(root, 'uncommitted.txt')))
+    fs.writeFileSync(path.join(root, 'package.json'), Buffer.from(JSON.parse(fs.readFileSync(
+      path.join(backup, preview.id, 'migration.json'))).changes['package.json'].entry.data, 'base64'))
+    assert.equal(invoke(['--rollback', preview.id], 0).phase, 'rolled-back')
+    assert.equal(gitIn(root, 'status', '--porcelain=v1'), gitBefore)
+    assert.equal(fs.statSync(path.join(root, '.psycho-frame.json')).mode & 0o777, 0o640)
+    assert.equal(JSON.parse(fs.readFileSync(state)).issues.length, 5)
+  })
+}
+
+test('detach help aliases and invalid arguments are side-effect free', t => {
+  const { run, state, invoke } = setup(t, '0.6.0')
+  const before = fs.readFileSync(state, 'utf8')
+  const help = run(['help', 'workflow'])
+  assert.equal(help.status, 0)
+  assert.match(help.stdout, /--detach/)
+  for (const args of [['workflow', '--help'], ['workflow', 'migrate', '--help'], ['workflow', 'migrate', '-h']]) {
+    assert.equal(run(args).stdout, help.stdout)
+  }
+  for (const args of [['--dry-run'], ['--apply'], ['--unknown'], ['--resume', '']]) {
+    assert.equal(invoke(args, 2).phase, 'arguments')
+  }
+  assert.equal(fs.readFileSync(state, 'utf8'), before)
+})

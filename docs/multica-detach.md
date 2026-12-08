@@ -1,0 +1,36 @@
+# 完整迁移至 Multica
+
+Psycho Frame 0.8.0 的 `workflow migrate --detach` 从消费者仓库导入历史，并在平台回读通过后清理骨架。0.6.0 和 0.7.0 候选项目都可作为迁移来源。仓库日常离线开工继续使用 `init`、`adopt` 和 `task start`。双模式切换见[仓库工作流](workflows.md)。
+
+## 准备
+
+选定接收旧任务的 Multica 项目和该工作区内的 Docs 文件夹。用已授权的 Multica CLI 在源仓库的独立根 checkout 执行。正式项目切换前，从独立副本向隔离目标演练。旧 worktree 的改动先交接并保留提交，再用 Git 安全移除 worktree。迁移会列出本地分支及分支 tip，备份 Git bundle 并保留这些分支。
+
+```sh
+psycho-frame workflow migrate --detach --to multica \
+  --workspace <workspace-uuid> --project <project-uuid> --folder <folder-uuid> \
+  --dry-run --json
+```
+
+- 旧任务映射为 `NOT_STARTED → todo`、`IN_PROGRESS → in_progress`、`BLOCKED → blocked`、`DEFERRED → backlog`、`DONE → done`。自定义工作流用 `--status-map <JSON 文件>` 覆盖相应键。迁移保持 Issue 未分派。带自动处理器的状态先从无处理器列创建，再通过 `--no-start` 切入。
+- 预览列出任务、原日期、报告与附件、Docs、Skills、worktree、拟清理文件及保留路径。不能唯一对应到一个任务的报告作为历史 Docs 导入。确认其中的业务资料与项目独有约束使用 `--keep <path>` 保留，选项可重复。可用 `--from-template <package/template>` 识别旧版默认内容。审查过的定制模板文件可用 `--remove <path>` 纳入迁移。正文、关联信息和原始阻塞或延期原因随 Issue 导入。
+- 纯骨架 CI 按模板识别并删除。保留的 CI 应改用独立工程门禁，预览会列出仍引用旧门禁的自定义 GitHub Actions 或 GitLab CI。复杂锁文件需要先更新，内置更新覆盖 pnpm v9 和 npm v2/v3 的常见根依赖布局。核对业务文档构建读取的 Markdown 和相关图片，使用 `--keep` 显式保留。
+- 历史执行报告随 Issue 正文导入，报告引用的本地附件在 Issue 上上传并下载校验。Docs 以子文件夹保存 Markdown，保留 Git 历史定位并更新已迁移的相对链接。Docs 导入文本，业务图片与其他未识别的二进制资产保留在 Git。原 PR 链接随正文保留，Git 分支与提交列入迁移索引。
+- 迁移索引记录原工作模式、工程门禁、知识和 Skills。由项目维护者从索引登记项目常驻上下文，并为需要预设的 Agent 绑定导入的 Skills。继续执行实际任务前，核对平台 checkout 资源与业务 CI。
+
+## 应用和续跑
+
+用原预览参数，把 `--dry-run` 替换为 `--apply <id>`。备份默认保存到 `~/.psycho-frame-backups/<id>`，也可用 `--backup-dir <仓库外目录>`。位置为备份父目录，预览、应用、续跑和回滚要使用相同位置。备份包含 `files.tar.gz`、`repo.bundle`、`manifest.json`、`mapping.json` 和 `migration.json`。迁移会验证文件字节、原权限清单和 Git bundle 的可恢复性。仓库中已修改或未跟踪的常规业务文件也进入私有备份。凭据文件留在原有位置。
+
+```sh
+psycho-frame workflow migrate --detach --resume <id> --json
+psycho-frame workflow migrate --detach --rollback <id> --json
+```
+
+操作日志保存原新标识，平台写入结果未知时按源标识回读。远端同名内容冲突或本地发生后续编辑时，命令报告冲突并保护现有内容。强制终止进程后，确认原进程已退出再移除 Git 私有目录中的 `psycho-frame/migrate.lock` 与备份父目录内对应的 `<id>.lock`。语法错误退出 2。阻塞或执行错误退出 1。预览无阻塞、执行完成及重复确认退出 0。使用 `--json` 时，失败诊断和正常结果均进入 stdout。
+
+## 恢复与重新接入
+
+`--rollback` 从归档恢复受迁移修改的文件、权限及本地绑定。人工作出的后续修改需要先合并。按索引核对已创建的 Issue、Docs、Skills 和迁移后新增的记录。迁移已进入 Git 时可用 revert PR。需要重建迁移前 checkout 时，可以另建仓库克隆 `repo.bundle`，再核对清单并在该副本恢复归档。
+
+迁移后的业务仓库可以直接运行 `psycho-frame adopt` 安装当前 Local 骨架，再按 [Local 开工流程](cookbook/parallel-worktrees.md) 启动新任务。复用现有业务文件时，按生成的开发工作流接入独立 Local 门禁。

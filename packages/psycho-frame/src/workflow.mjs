@@ -68,7 +68,7 @@ export function multica(root, workspace, args) {
   try {
     const result = execFileSync(process.env.MULTICA_CLI_PATH || 'multica', [
       '--workspace-id', workspace, ...args, '--output', 'json',
-    ], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 })
+    ], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 32 * 1024 * 1024 })
     return JSON.parse(result)
   } catch (e) {
     throw new Error('Multica ' + args.slice(0, 3).join(' ') + ' 失败；核对 CLI、访问权限和网络' +

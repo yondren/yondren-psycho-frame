@@ -1,5 +1,7 @@
 # 决策记录（Decision Notes）
 
+- [导入历史后移除消费者仓库骨架](implemented/feature/2026-12-08-multica-detach.md)。
+
 - [双模式仓库工作流](implemented/feature/2026-12-08-multica-workflow.md)。
 
 - [门禁与升级边界加固](implemented/testing/2026-09-21-project-assessment-hardening.md)。
