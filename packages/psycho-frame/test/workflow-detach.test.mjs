@@ -258,6 +258,7 @@ test('detach resumes staged and old final Docs by ID and rewrites references to 
   const readState = () => JSON.parse(fs.readFileSync(state))
   const initial = readState()
   initial.normalizeCookbook = true
+  initial.rejectAppend = true
   fs.writeFileSync(state, JSON.stringify(initial))
   const preview = invoke([...options, '--dry-run'], 0, previousCli)
   const failed = invoke([...options, '--apply', preview.id], 1, previousCli)
@@ -276,6 +277,17 @@ test('detach resumes staged and old final Docs by ID and rewrites references to 
   const oldFinal = before.docs.find(doc => doc.title === 'docs/a.md')
   assert.match(oldFinal.content, /mention:\/\/doc\//)
   assert.match(oldFinal.content, /\.psycho-frame\.json\)/)
+  const concurrent = structuredClone(before)
+  concurrent.concurrentDoc = { title: 'docs/a.md', before: '# Design', after: '# Design — human edit' }
+  fs.writeFileSync(state, JSON.stringify(concurrent))
+  const rejected = invoke(resume, 1)
+  assert.equal(rejected.phase, 'backed-up')
+  const edited = readState().docs.find(doc => doc.id === oldFinal.id)
+  assert.equal(edited.revision, oldFinal.revision + 1)
+  assert.match(edited.content, /# Design — human edit/)
+  assert.doesNotMatch(edited.content, /## 迁移引用/)
+  assert.ok(fs.existsSync(pathOnDisk))
+
   fs.writeFileSync(state, JSON.stringify(before))
   const completed = invoke(resume, 0)
   assert.equal(completed.id, preview.id)
@@ -286,6 +298,7 @@ test('detach resumes staged and old final Docs by ID and rewrites references to 
   assert.equal(updated.id, oldFinal.id)
   assert.equal(updated.revision, oldFinal.revision + 1)
   assert.ok(updated.content.includes('multica skill get ' + completed.mapping.skills.fixture + ' --with-content'))
+  assert.equal(updated.content.split('\n## 迁移引用\n').length, 2)
   assert.ok(updated.content.includes('https://multica.ai/api/attachments/' +
     completed.mapping.tasks.blocked.attachments[attachment] + '/download'))
   assert.match(updated.content, /git show '[a-f0-9]{40}:\.psycho-frame\.json'/)

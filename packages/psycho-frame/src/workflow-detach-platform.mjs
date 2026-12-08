@@ -369,6 +369,28 @@ export function finalDocuments(root, record, attachments) {
   return { documents, blockers: [...blockers] }
 }
 
+export function finalizeDoc(target, scratch, find, id, { path: name, final, previous }, staged) {
+  const row = find()
+  const conflict = () => new Error('Docs 正文回读不一致：' + name)
+  if (row?.id !== id) throw conflict()
+  if (matchesDocBody(row.content, final)) return
+  if (!matchesDocBody(row.content, previous) && !matchesDocBody(row.content, staged())) throw conflict()
+
+  const next = path.join(scratch, 'doc.md')
+  atomicWrite(next, final)
+  const message = ['--message', 'Psycho Frame 迁移']
+  if (final !== previous) {
+    // Match the verified live Markdown exactly so a concurrent change within it stops the edit.
+    const old = path.join(scratch, 'doc-before.md')
+    atomicWrite(old, row.content)
+    target.call('doc', 'edit', id, '--old-file', old, '--new-file', next, ...message)
+  } else {
+    target.call('doc', 'update', id, '--base-revision', String(row.revision), '--content-file', next, ...message)
+  }
+  const after = find()
+  if (after?.id !== id || !matchesDocBody(after.content, final)) throw conflict()
+}
+
 export function migratePlatform(root, record, target, read, scratch, save) {
   const namespace = namespaceFor(record)
   const findFolder = folderReader(target, target.folder, namespace)
@@ -407,19 +429,8 @@ export function migratePlatform(root, record, target, read, scratch, save) {
   const { documents, blockers } = finalDocuments(root, record, attachments)
   if (blockers.length) throw new Error(blockers.join('\n'))
   for (const [i, doc] of inputs.entries()) {
-    const find = findDoc(doc)
-    let row = find()
-    const id = record.mapping.docs[doc.path]
-    const { final, previous } = documents[i]
-    if (row?.id === id && matchesDocBody(row.content, final)) continue
-    if (row?.id === id && (matchesDocBody(row.content, previous) ||
-        matchesDocBody(row.content, previousDocBody(root, record, doc, false)))) {
-      write(['update', id, '--base-revision', String(row.revision)], final)
-      row = find()
-    }
-    if (row?.id !== id || !matchesDocBody(row.content, final)) {
-      throw new Error('Docs 正文回读不一致：' + doc.path)
-    }
+    finalizeDoc(target, scratch, findDoc(doc), record.mapping.docs[doc.path], documents[i],
+      () => previousDocBody(root, record, doc, false))
   }
 
   const title = '迁移索引与项目工作流'

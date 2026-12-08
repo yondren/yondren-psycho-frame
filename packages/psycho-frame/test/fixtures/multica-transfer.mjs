@@ -40,8 +40,30 @@ if (command === 'create' && state.fail === 'issue create before write' && resour
     state.docs.push(doc)
     save()
     emit(doc)
+  } else if (command === 'edit') {
+    if (state.concurrentDoc?.title === row.title) {
+      row.content = row.content.replace(state.concurrentDoc.before, state.concurrentDoc.after)
+      row.revision += 1
+      delete state.concurrentDoc
+      save()
+    }
+    const old = content('--old-file')
+    if (!old || row.content.split(old).length !== 2) {
+      fail()
+      process.exit()
+    }
+    row.content = row.content.replace(old, () => content('--new-file'))
+    row.revision += 1
+    save()
+    emit(row)
   } else if (command === 'update') {
     if (Number(value('--base-revision')) !== row.revision) {
+      fail()
+      process.exit()
+    }
+    if (state.rejectAppend && content('--content-file').includes('\n## 迁移引用\n') &&
+        !row.content.includes('\n## 迁移引用\n')) {
+      process.stderr.write('doc_merge_conflict\n')
       fail()
       process.exit()
     }
