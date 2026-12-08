@@ -35,6 +35,7 @@ if (command === 'create' && state.fail === 'issue create before write' && resour
   const row = state.docs.find(item => item.id === subcommand)
   if (command === 'list') emit({ docs: state.docs, folders: state.folders })
   else if (command === 'get') emit(row)
+  else if (command === 'history') emit(state.docHistory?.[row.id]?.[value('--version')])
   else if (command === 'create') {
     const doc = owned({ title: value('--title'), folder_id: value('--folder'), content: content('--content-file'), revision: 1 })
     state.docs.push(doc)

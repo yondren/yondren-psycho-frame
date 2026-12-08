@@ -5,9 +5,10 @@ import { atomicWrite } from './workflow-migrate.mjs'
 import { git, githubRepo, multica } from './workflow.mjs'
 import { DEFAULT_STATUSES, markdownLinks, relativeLink } from './workflow-detach-plan.mjs'
 import { decode, json, sha256 } from './workflow-detach-backup.mjs'
-import { docLinkDestinations, matchesDocBody } from './workflow-detach-docs.mjs'
+import { docLinkDestinations, docWriteBody, hasCollapsedDocLists, matchesDocBody } from './workflow-detach-docs.mjs'
 
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+const DOC_MIGRATION_MESSAGE = 'Psycho Frame 迁移'
 
 export function platformFor(root, values) {
   const { workspace, project, folder } = values
@@ -369,17 +370,35 @@ export function finalDocuments(root, record, attachments) {
   return { documents, blockers: [...blockers] }
 }
 
+function isLegacyListWrite(target, row, staged, final) {
+  // Restrict recovery to the initial finalization immediately following the staged revision.
+  if (row.revision !== 2 || row.version_count !== 2 || !hasCollapsedDocLists(row.content, final)) return false
+  const version = number => target.call('doc', 'history', row.id, '--version', String(number))
+  const failed = version(2)
+  if (failed.doc_id !== row.id || failed.number !== 2 || failed.action !== 'edit' ||
+      failed.message !== DOC_MIGRATION_MESSAGE || failed.content !== row.content ||
+      failed.author_id !== row.updated_by_id || failed.author_type !== row.updated_by_type ||
+      failed.contributors?.length !== 1 || failed.contributors[0].id !== failed.author_id ||
+      failed.contributors[0].type !== failed.author_type) return false
+  const initial = version(1)
+  return initial.doc_id === row.id && initial.number === 1 && initial.action === 'create' &&
+    initial.message === DOC_MIGRATION_MESSAGE && matchesDocBody(initial.content, staged)
+}
+
 export function finalizeDoc(target, scratch, find, id, { path: name, final, previous }, staged) {
   const row = find()
   const conflict = () => new Error('Docs 正文回读不一致：' + name)
   if (row?.id !== id) throw conflict()
   if (matchesDocBody(row.content, final)) return
-  if (!matchesDocBody(row.content, previous) && !matchesDocBody(row.content, staged())) throw conflict()
+  const body = docWriteBody(final)
+  const stagedBody = staged()
+  if (!matchesDocBody(row.content, previous) && !matchesDocBody(row.content, stagedBody) &&
+      (body === final || final !== previous || !isLegacyListWrite(target, row, stagedBody, final))) throw conflict()
 
   const next = path.join(scratch, 'doc.md')
-  atomicWrite(next, final)
-  const message = ['--message', 'Psycho Frame 迁移']
-  if (final !== previous) {
+  atomicWrite(next, body)
+  const message = ['--message', DOC_MIGRATION_MESSAGE]
+  if (final !== previous || body !== final) {
     // Match the verified live Markdown exactly so a concurrent change within it stops the edit.
     const old = path.join(scratch, 'doc-before.md')
     atomicWrite(old, row.content)
@@ -399,7 +418,7 @@ export function migratePlatform(root, record, target, read, scratch, save) {
   const local = path.join(scratch, 'doc.md')
   const write = (args, body) => {
     atomicWrite(local, body)
-    target.call('doc', ...args, '--content-file', local, '--message', 'Psycho Frame 迁移')
+    target.call('doc', ...args, '--content-file', local, '--message', DOC_MIGRATION_MESSAGE)
   }
   const folders = new Map([['.', top.id]])
   function folderFor(name) {

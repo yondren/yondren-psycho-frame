@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { gitFixture, gitIn, taskText, tempDir, write } from './helpers.mjs'
 import { describe } from '../src/workflow-detach-backup.mjs'
-import { matchesDocBody } from '../src/workflow-detach-docs.mjs'
+import { docWriteBody, hasCollapsedDocLists, matchesDocBody } from '../src/workflow-detach-docs.mjs'
 import { previousDocBody } from '../src/workflow-detach-platform.mjs'
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url))
@@ -327,6 +327,83 @@ test('detach aggregates unresolved final Docs links and keeps files intact', t =
   assert.equal(fs.readFileSync(config, 'utf8'), before)
   assert.equal(fs.readFileSync(a, 'utf8'), sourceA)
   assert.equal(fs.readFileSync(b, 'utf8'), sourceB)
+})
+
+test('Docs readback accepts platform autolinks with the original text and destination', () => {
+  const table = cell => '| Source |\n| --- |\n| ' + cell + ' |\n'
+  const url = 'https://example.com/?a=1&b=2'
+  const plain = table('["' + url + '"]')
+  const linked = table('["[' + url + '](' + url + ')"]')
+  assert.ok(matchesDocBody(linked, plain))
+  assert.equal(matchesDocBody(linked.replace('b=2)', 'b=3)'), plain), false)
+  assert.equal(matchesDocBody(plain, linked), false)
+})
+
+test('detach repairs a verified legacy list collapse on the original Doc and preserves edits', t => {
+  const { root, state, backup, options, invoke } = setup(t, '0.6.0')
+  const title = 'reports/orphan.md'
+  const report = write(root, title, ' ### First\n\n 1. One\n 2. Two\n\n ' +
+    'See [details](../docs/b.md).\n\n ### Second\n\n 1. Three\n')
+  gitIn(root, 'add', '-A')
+  gitIn(root, 'commit', '-qm', 'report list boundaries')
+  const preview = invoke([...options, '--dry-run'], 0)
+  const interrupted = invoke([...options, '--apply', preview.id], 1)
+  assert.equal(interrupted.phase, 'backed-up')
+  const resume = ['--resume', preview.id]
+  const readState = () => JSON.parse(fs.readFileSync(state))
+  const saveState = next => fs.writeFileSync(state, JSON.stringify(next))
+  const before = readState()
+  const record = JSON.parse(fs.readFileSync(path.join(backup, preview.id, 'migration.json')))
+  const input = record.docs.find(doc => doc.path === title)
+  const row = before.docs.find(doc => doc.title === title)
+  const id = row.id
+  const staged = row.content
+  const final = previousDocBody(root, record, input, true)
+  const collapsed = final.replace(/^ (?=\S)/gm, '')
+    .replace('\n\nSee', '\n\n   See').replace('\n\n### Second', '\n   ### Second').replace('\n1. Three', '\n3. Three')
+  assert.equal(matchesDocBody(collapsed, final), false)
+  assert.notEqual(docWriteBody(final), final)
+  assert.ok(hasCollapsedDocLists(collapsed, final))
+  const author = { id: workspace, type: 'agent' }
+  Object.assign(row, { content: collapsed, revision: 2, version_count: 2, updated_by_id: author.id, updated_by_type: author.type })
+  const message = 'Psycho Frame 迁移'
+  before.docHistory = { [id]: {
+    1: { doc_id: id, number: 1, action: 'create', message, content: staged },
+    2: { doc_id: id, number: 2, action: 'edit', message, content: collapsed,
+      author_id: author.id, author_type: author.type, contributors: [author] },
+  } }
+
+  const edited = structuredClone(before)
+  const changedLink = collapsed.replace('mention://doc/', 'mention://issue/')
+  edited.docs.find(doc => doc.id === id).content = changedLink
+  edited.docHistory[id][2].content = changedLink
+  saveState(edited)
+  assert.match(invoke(resume, 1).error, /Docs 正文回读不一致/)
+  const afterRefusal = readState()
+  assert.equal(afterRefusal.docs.find(doc => doc.id === id).content, changedLink)
+  // Keep the Issue and Skill imports that the original plan recorded before Docs finalization.
+  Object.assign(afterRefusal.docs.find(doc => doc.id === id), row)
+  afterRefusal.docHistory = before.docHistory
+
+  const race = structuredClone(afterRefusal)
+  race.concurrentDoc = { title, before: '### First', after: '### First — human edit' }
+  saveState(race)
+  const rejected = invoke(resume, 1)
+  assert.equal(rejected.phase, 'backed-up')
+  assert.match(rejected.error, /Multica doc edit/)
+  assert.match(readState().docs.find(doc => doc.id === id).content, /human edit/)
+  assert.ok(fs.existsSync(report))
+
+  saveState(afterRefusal)
+  const complete = invoke(resume, 0)
+  assert.equal(complete.id, preview.id)
+  assert.equal(complete.mapping.docs[title], id)
+  const recovered = readState().docs.find(doc => doc.id === id)
+  assert.equal(recovered.revision, 3)
+  assert.match(recovered.content, /^### First/m)
+  assert.ok(matchesDocBody(recovered.content, final))
+  assert.equal(invoke(resume, 0).phase, 'unchanged')
+  assert.deepEqual(readState().docs.find(doc => doc.id === id), recovered)
 })
 
 test('detach resumes after equivalent Docs formatting and rejects content or structural loss before cleanup', t => {
