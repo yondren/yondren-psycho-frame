@@ -58,7 +58,7 @@ function templateFiles(option, cfg) {
   return files
 }
 
-function relativeLink(source, raw) {
+export function relativeLink(source, raw) {
   if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(raw)) return null
   const [file] = raw.split(/[?#]/, 1)
   try {

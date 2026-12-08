@@ -41,6 +41,10 @@ if (command === 'create' && state.fail === 'issue create before write' && resour
     save()
     emit(doc)
   } else if (command === 'update') {
+    if (Number(value('--base-revision')) !== row.revision) {
+      fail()
+      process.exit()
+    }
     row.content = content('--content-file')
     row.revision += 1
     if (row.title === 'decisions/README.md' && state.normalizeDecisionDoc) {
@@ -48,8 +52,12 @@ if (command === 'create' && state.fail === 'issue create before write' && resour
         .replace(/^ {2}(Continuation .*)$/gm, '$1')
         .replace('A > B', 'A &gt; B').replace(/^ {3}((?:Extra|Another) detail)$/gm, ' $1')
     }
+    if (row.title === 'docs/cookbook/README.md' && state.normalizeCookbook) {
+      row.content = row.content.replace('\n\n- Second entry', '\n- Second entry').trimEnd()
+    }
     save()
     if (row.title === 'decisions/README.md' && state.fail === 'decision update after write') fail()
+    else if (row.title === 'docs/cookbook/README.md' && state.fail === 'cookbook update after write') fail()
     else emit(row)
   } else fail()
 } else if (resource === 'issue') {

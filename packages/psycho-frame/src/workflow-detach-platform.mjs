@@ -3,9 +3,9 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { atomicWrite } from './workflow-migrate.mjs'
 import { git, githubRepo, multica } from './workflow.mjs'
-import { DEFAULT_STATUSES, markdownLinks } from './workflow-detach-plan.mjs'
+import { DEFAULT_STATUSES, markdownLinks, relativeLink } from './workflow-detach-plan.mjs'
 import { decode, json, sha256 } from './workflow-detach-backup.mjs'
-import { matchesDocBody } from './workflow-detach-docs.mjs'
+import { docLinkDestinations, matchesDocBody } from './workflow-detach-docs.mjs'
 
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 
@@ -153,7 +153,7 @@ function attachmentIds(text) {
 function verifyAttachments(root, target, issueKey, expected, ids, scratch) {
   if (ids.size < expected.length) throw new Error('Issue 附件回读缺失：' + issueKey)
   const available = new Map()
-  for (const id of ids) {
+  for (const id of ids.keys()) {
     const dir = fs.mkdtempSync(path.join(scratch, 'download-'))
     execFileSync(process.env.MULTICA_CLI_PATH || 'multica', ['--workspace-id', target.workspace,
       'attachment', 'download', id, '--output-dir', dir], { cwd: root, stdio: 'ignore', timeout: 30000 })
@@ -172,7 +172,7 @@ function verifyAttachments(root, target, issueKey, expected, ids, scratch) {
 
 function verifyTaskBody(actual, expected, attachments) {
   const body = expected.trimEnd()
-  const ids = new Set()
+  const ids = new Map()
   if (!attachments.length) return actual.trimEnd() === body ? ids : null
   if (!actual.startsWith(body)) return null
   // Multica appends file markers on separate lines after the submitted body.
@@ -184,12 +184,13 @@ function verifyTaskBody(actual, expected, attachments) {
     const link = /^\s*(?:!file|!)?\[(?:\\.|[^\]\\])*\]\(([^)\s]+)\)\s*$/.exec(line)
     const found = link ? attachmentIds(link[1]) : []
     if (found.length !== 1) return null
-    ids.add(found[0])
+    ids.set(found[0], link[1])
   }
   return ids
 }
 
 function importTasks(root, record, target, read, scratch, save) {
+  const verifiedAttachments = new Map()
   const known = record.tasks.length ? issueRows(target) : []
   for (const task of record.tasks) {
     const marker = sourceMarker(record, 'task', task.key)
@@ -233,10 +234,14 @@ function importTasks(root, record, target, read, scratch, save) {
     }
     if (row.status !== task.mappedStatus) throw new Error('Issue 状态回读不一致：' + task.key)
     const attachments = verifyAttachments(root, target, row.identifier, task.attachments, ids, scratch)
+    for (const [name, id] of Object.entries(attachments)) {
+      if (!verifiedAttachments.has(name)) verifiedAttachments.set(name, { id, url: ids.get(id) })
+    }
     record.mapping.tasks[task.key] = { id: row.id, key: row.identifier, attachments }
     delete record.pendingStatuses[task.key]
     save()
   }
+  return verifiedAttachments
 }
 
 function importSkills(record, target, scratch, save) {
@@ -276,6 +281,94 @@ function importSkills(record, target, scratch, save) {
   }
 }
 
+function migratedDocLink(record, name) {
+  if (record.mapping.docs[name]) return 'mention://doc/' + record.mapping.docs[name]
+  const task = record.tasks.find(task => task.path === name || task.reports.some(report => report.path === name))
+  if (task && record.mapping.tasks[task.key]) return 'mention://issue/' + record.mapping.tasks[task.key].id
+  return null
+}
+
+function docBody(record, doc, resolve) {
+  const body = markdownLinks(doc.path, doc.text, resolve)
+  const history = record.histories[doc.path] || '未提交'
+  return body.trimEnd() + '\n\n来源 \`' + doc.path + '\` · \`' + record.head + '\`\n\n' +
+    sourceMarker(record, 'doc', doc.path) + '\n\nGit 历史\n\n' +
+    history.split('\n').map(line => '- \`' + line + '\`').join('\n') + '\n'
+}
+
+export function previousDocBody(root, record, doc, final) {
+  return docBody(record, doc, (name, raw) => (final && migratedDocLink(record, name)) || originLink(root, record, name, raw))
+}
+
+function attachmentUrl({ id, url }) {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password && !parsed.search && !parsed.hash &&
+        parsed.pathname === '/api/attachments/' + id + '/download') return parsed.href
+  } catch { /* Older attachment markers have a CLI locator. */ }
+  return null
+}
+
+export function finalDocuments(root, record, attachments) {
+  const removed = new Map(Object.entries(record.changes).filter(([, change]) => change.after === null))
+  const skills = new Map(record.skills.map(skill => [skill.path, skill]))
+  const known = new Map()
+  const blockers = new Set()
+  const targetFor = name => {
+    if (known.has(name)) return known.get(name)
+    const skill = skills.get(name)
+    const skillId = skill && record.mapping.skills[skill.name]
+    const attachment = attachments.get(name)
+    let target
+    if (skillId) {
+      target = { command: 'multica skill get ' + skillId + ' --with-content', detail: skill.file }
+    } else if (attachment) {
+      target = { url: attachmentUrl(attachment), command: 'multica attachment download ' + attachment.id }
+    } else {
+      const object = record.head + ':' + name
+      try {
+        const bytes = execFileSync('git', ['cat-file', 'blob', object], {
+          cwd: root, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024,
+        })
+        // A Git locator must resolve to the same bytes covered by the cleanup plan.
+        if (sha256(bytes) === removed.get(name).before?.sha256) {
+          target = { command: "git show '" + object.replaceAll("'", "'\\''") + "'" }
+        }
+      } catch { /* The unresolved reference check reports the source and target. */ }
+    }
+    known.set(name, target)
+    return target
+  }
+  const documents = record.docs.map(doc => {
+    const previous = previousDocBody(root, record, doc, true)
+    const locators = new Map()
+    const links = docLinkDestinations(doc.text)
+    const relativeTargets = new Set([...(links ?? [])].map(raw => relativeLink(doc.path, raw)))
+    const body = docBody(record, doc, (name, raw) => {
+      const migrated = migratedDocLink(record, name)
+      if (migrated) return migrated
+      if (!removed.has(name)) return originLink(root, record, name, raw)
+      if (!relativeTargets.has(name)) return null
+      const target = targetFor(name)
+      if (!target) return null
+      const anchor = 'psycho-frame-ref-' + sha256(name).slice(0, 12)
+      locators.set(name, { ...target, anchor })
+      return target.url ?? '#' + anchor
+    })
+    const final = locators.size ? body.trimEnd() + '\n\n## 迁移引用\n' + [...locators].map(([name, target]) =>
+      '\n### ' + target.anchor + '\n\n' + JSON.stringify(name) + '\n\n~~~sh\n' + target.command + '\n~~~\n' +
+      (target.detail ? '\nSkill 文件 ' + JSON.stringify(target.detail) + '\n' : '')).join('') : body
+    const destinations = docLinkDestinations(final)
+    if (!destinations) blockers.add('Docs 链接无法完整检查：' + doc.path)
+    for (const raw of destinations ?? []) {
+      const name = relativeLink(doc.path, raw)
+      if (removed.has(name)) blockers.add('Docs 仍引用拟删除路径：' + doc.path + ' → ' + name)
+    }
+    return { path: doc.path, previous, final }
+  })
+  return { documents, blockers: [...blockers] }
+}
+
 export function migratePlatform(root, record, target, read, scratch, save) {
   const namespace = namespaceFor(record)
   const findFolder = folderReader(target, target.folder, namespace)
@@ -299,37 +392,28 @@ export function migratePlatform(root, record, target, read, scratch, save) {
   }
   const inputs = record.docs.map(doc => ({ ...doc, folder: folderFor(path.posix.dirname(doc.path)) }))
   const findDoc = doc => documentReader(target, doc.folder, doc.path)
-  const bodyFor = (doc, final) => {
-    const body = markdownLinks(doc.path, doc.text, (name, raw) => {
-      if (final && record.mapping.docs[name]) return 'mention://doc/' + record.mapping.docs[name]
-      const task = final && record.tasks.find(task => task.path === name || task.reports.some(report => report.path === name))
-      if (task && record.mapping.tasks[task.key]) return 'mention://issue/' + record.mapping.tasks[task.key].id
-      return originLink(root, record, name, raw)
-    })
-    const history = record.histories[doc.path] || '未提交'
-    return body.trimEnd() + '\n\n来源 \`' + doc.path + '\` · \`' + record.head + '\`\n\n' +
-      sourceMarker(record, 'doc', doc.path) + '\n\nGit 历史\n\n' +
-      history.split('\n').map(line => '- \`' + line + '\`').join('\n') + '\n'
-  }
   for (const doc of inputs) {
     const find = findDoc(doc)
     const row = find() ?? readAfterWrite(find, () => write(['create', '--folder', doc.folder, '--title', doc.path],
-      bodyFor(doc, false)), doc.path)
+      previousDocBody(root, record, doc, false)), doc.path)
     if ((record.mapping.docs[doc.path] && row.id !== record.mapping.docs[doc.path]) ||
         !row.content?.includes(sourceMarker(record, 'doc', doc.path))) throw new Error('Docs 源标识冲突：' + doc.path)
     record.mapping.docs[doc.path] = row.id
     save()
   }
 
-  importTasks(root, record, target, read, scratch, save)
+  const attachments = importTasks(root, record, target, read, scratch, save)
   importSkills(record, target, scratch, save)
-  for (const doc of inputs) {
+  const { documents, blockers } = finalDocuments(root, record, attachments)
+  if (blockers.length) throw new Error(blockers.join('\n'))
+  for (const [i, doc] of inputs.entries()) {
     const find = findDoc(doc)
     let row = find()
     const id = record.mapping.docs[doc.path]
-    const final = bodyFor(doc, true)
+    const { final, previous } = documents[i]
     if (row?.id === id && matchesDocBody(row.content, final)) continue
-    if (row?.id === id && matchesDocBody(row.content, bodyFor(doc, false))) {
+    if (row?.id === id && (matchesDocBody(row.content, previous) ||
+        matchesDocBody(row.content, previousDocBody(root, record, doc, false)))) {
       write(['update', id, '--base-revision', String(row.revision)], final)
       row = find()
     }

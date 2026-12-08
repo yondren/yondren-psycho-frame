@@ -7,6 +7,7 @@ import test from 'node:test'
 import { gitFixture, gitIn, taskText, tempDir, write } from './helpers.mjs'
 import { describe } from '../src/workflow-detach-backup.mjs'
 import { matchesDocBody } from '../src/workflow-detach-docs.mjs'
+import { previousDocBody } from '../src/workflow-detach-platform.mjs'
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url))
 const mockSource = fileURLToPath(new URL('./fixtures/multica-transfer.mjs', import.meta.url))
@@ -229,6 +230,90 @@ test('Docs verifier accepts equivalent ordered list continuation indentation', (
   assert.equal(matchesDocBody('1. First\n continuation\n2. Second\n next',
     '1. First\n   continuation\n2. Second\n   next'), true)
   assert.equal(matchesDocBody('1. First\n2. Second', '1. First\n   2. Second'), false)
+})
+
+test('Cookbook readback can omit list paragraph wrappers only', () => {
+  const loose = '- A\n\n- B [recipe](/original)\n  - Nested\n'
+  const tight = '- A\n- B [recipe](/original)\n  - Nested'
+  assert.equal(matchesDocBody(tight, loose), true)
+  for (const changed of [tight.replace('- A\n', ''), tight.replace('/original', '/other'),
+    tight.replace('  - Nested', '- Nested'), tight.replace('\n  - Nested', '\n\n  More text\n  - Nested')]) {
+    assert.equal(matchesDocBody(changed, loose), false)
+  }
+  assert.equal(matchesDocBody('- A\n  Continue\n- B', '- A\n\n  Continue\n\n- B'), false)
+})
+
+test('detach resumes staged and old final Docs by ID and rewrites references to removed paths', t => {
+  const previousCli = process.env.PF_DETACH_RC4_CLI
+  const { root, state, backup, options, invoke } = setup(t, '0.6.0', { fileMarkers: true,
+    fail: previousCli ? null : 'cookbook update after write' })
+  const cookbook = 'docs/cookbook/README.md'
+  const attachment = 'reports/blocked/result.bin'
+  const pathOnDisk = write(root, cookbook, '# Cookbook\n\n- First entry [recipe](../a.md)\n\n- Second entry\n')
+  write(root, 'docs/a.md', '# Design\n\n[Recipe](b.md), [Skill][skill], [evidence](../' + attachment + '),\n' +
+    '[configuration](../.psycho-frame.json).\n\n[skill]: ../.agents/skills/fixture/SKILL.md\n')
+  gitIn(root, 'add', '-A')
+  gitIn(root, 'commit', '-qm', 'cookbook repro')
+  options.push('--remove', cookbook)
+  const readState = () => JSON.parse(fs.readFileSync(state))
+  const initial = readState()
+  initial.normalizeCookbook = true
+  fs.writeFileSync(state, JSON.stringify(initial))
+  const preview = invoke([...options, '--dry-run'], 0, previousCli)
+  const failed = invoke([...options, '--apply', preview.id], 1, previousCli)
+  assert.equal(failed.phase, 'backed-up')
+  if (previousCli) assert.equal(failed.error, 'Docs 正文回读不一致：' + cookbook)
+  assert.ok(fs.existsSync(pathOnDisk))
+  const before = readState()
+  const resume = ['--resume', preview.id]
+  const plan = path.join(backup, preview.id, 'migration.json')
+  if (!previousCli) {
+    // Recreate the legacy final body for default CI, including the same Docs ID.
+    const legacy = before.docs.find(doc => doc.title === 'docs/a.md')
+    const record = JSON.parse(fs.readFileSync(plan))
+    legacy.content = previousDocBody(root, record, record.docs.find(doc => doc.path === legacy.title), true)
+  }
+  const oldFinal = before.docs.find(doc => doc.title === 'docs/a.md')
+  assert.match(oldFinal.content, /mention:\/\/doc\//)
+  assert.match(oldFinal.content, /\.psycho-frame\.json\)/)
+  fs.writeFileSync(state, JSON.stringify(before))
+  const completed = invoke(resume, 0)
+  assert.equal(completed.id, preview.id)
+  assert.equal(completed.phase, 'complete')
+  assert.equal(JSON.parse(fs.readFileSync(plan)).phase, 'complete')
+  const after = readState()
+  const updated = after.docs.find(doc => doc.title === 'docs/a.md')
+  assert.equal(updated.id, oldFinal.id)
+  assert.equal(updated.revision, oldFinal.revision + 1)
+  assert.ok(updated.content.includes('multica skill get ' + completed.mapping.skills.fixture + ' --with-content'))
+  assert.ok(updated.content.includes('https://multica.ai/api/attachments/' +
+    completed.mapping.tasks.blocked.attachments[attachment] + '/download'))
+  assert.match(updated.content, /git show '[a-f0-9]{40}:\.psycho-frame\.json'/)
+  assert.deepEqual(completed.mapping.docs, failed.mapping.docs)
+  assert.deepEqual(after.issues, before.issues)
+  assert.deepEqual(after.skills, before.skills)
+  assert.deepEqual(after.attachments, before.attachments)
+  assert.equal(after.docs.length, before.docs.length + 1)
+  assert.equal(fs.existsSync(pathOnDisk), false)
+  assert.equal(invoke(resume, 0).phase, 'unchanged')
+})
+
+test('detach aggregates unresolved final Docs links and keeps files intact', t => {
+  const { root, options, invoke } = setup(t, '0.6.0', { fail: null })
+  const config = path.join(root, '.psycho-frame.json')
+  const before = fs.readFileSync(config, 'utf8')
+  const sourceA = '<a href="../.psycho-frame.json">Settings</a>\n'
+  const sourceB = '[settings][config]\n\n[config]:\n  ../.psycho-frame.json\n'
+  const a = write(root, 'docs/a.md', sourceA)
+  const b = write(root, 'docs/b.md', sourceB)
+  const preview = invoke([...options, '--dry-run'], 0)
+  const result = invoke([...options, '--apply', preview.id], 1)
+  assert.equal(result.phase, 'backed-up')
+  assert.deepEqual(result.error.split('\n').sort(), ['a', 'b'].map(name =>
+    'Docs 仍引用拟删除路径：docs/' + name + '.md → .psycho-frame.json'))
+  assert.equal(fs.readFileSync(config, 'utf8'), before)
+  assert.equal(fs.readFileSync(a, 'utf8'), sourceA)
+  assert.equal(fs.readFileSync(b, 'utf8'), sourceB)
 })
 
 test('detach resumes after equivalent Docs formatting and rejects content or structural loss before cleanup', t => {
