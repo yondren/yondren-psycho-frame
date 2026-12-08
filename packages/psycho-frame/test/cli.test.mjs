@@ -37,6 +37,14 @@ test('verify --json：失败时 ok=false 且带 errors', () => {
   assert.match(out.errors[0], /JSON 解析失败/)
 })
 
+test('verify help distinguishes Local and Multica CI contracts', () => {
+  const result = runCli(fixtureRepo(), ['help', 'verify'])
+  assert.equal(result.status, 0)
+  assert.match(result.stdout, /Local 使用 --base/)
+  assert.match(result.stdout, /--event pull_request\|push 和 --event-file/)
+  assert.match(result.stdout, /Issue-Key trailer/)
+})
+
 test('verify：未知参数退出码 2', () => {
   const r = runCli(fixtureRepo(), ['verify', '--np'])
   assert.equal(r.status, 2)
@@ -103,6 +111,7 @@ test('mode help：展示 merge 取值、不含推送与两条新轴', () => {
   assert.match(r.stdout, /destroy=on\|off/)
   assert.match(r.stdout, /audience=expert\|product\|novice/)
   assert.match(r.stdout, /docs\/modes\.md/)
+  assert.match(r.stdout, /1（取值非法或配置读写失败）；2（命令语法或未知键）/)
 })
 
 test('mode CLI：destroy 取值封闭，非法值退出码 1', () => {
@@ -298,6 +307,26 @@ test('cookbook CLI：new 落盘后门禁仍通过，重复执行幂等', () => {
   assert.match(again.stdout, /\[skip\]/)
   const after = fs.readFileSync(path.join(root, 'docs/cookbook/README.md'), 'utf8')
   assert.equal(after.split('\n').filter(l => l.includes('](demo-flow.md)')).length, 1)
+})
+
+test('cookbook CLI：Multica 引导到 Docs 且不创建本地文档', () => {
+  const root = gitFixture()
+  const cfg = JSON.parse(fs.readFileSync(path.join(root, '.psycho-frame.json'), 'utf8'))
+  cfg.workflow = { schemaVersion: 1, mode: 'multica', repo: 'github.com/example/fixture', baseBranch: 'main', issuePrefix: 'TEAM' }
+  const config = JSON.stringify(cfg, null, 2)
+  write(root, '.psycho-frame.json', config)
+  const index = fs.readFileSync(path.join(root, 'docs/cookbook/README.md'), 'utf8')
+  const help = runCli(root, ['cookbook', '--help'])
+  assert.equal(help.status, 0)
+  assert.match(help.stdout, /workflow knowledge create/)
+  const result = runCli(root, ['cookbook', 'new', 'docs-only'])
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /Multica cookbook 在 Docs 中创建/)
+  assert.match(result.stderr, /workflow knowledge create/)
+  assert.doesNotMatch(result.stderr, /ReferenceError|not defined/)
+  assert.equal(fs.existsSync(path.join(root, 'docs/cookbook/docs-only.md')), false)
+  assert.equal(fs.readFileSync(path.join(root, '.psycho-frame.json'), 'utf8'), config)
+  assert.equal(fs.readFileSync(path.join(root, 'docs/cookbook/README.md'), 'utf8'), index)
 })
 
 test('doctor CLI defaults to Git root but honors an explicit target', () => {

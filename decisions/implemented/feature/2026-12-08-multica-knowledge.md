@@ -18,4 +18,4 @@ Status: implemented
 
 ## Consequences
 
-[仓库工作流](../../../docs/workflows.md) 规定迁移、读取、后续创建及验收。在线 Docs 正文由平台版本控制，Git 门禁验证工程记录和本地引用。开工与预设提示词按仓库模式解释，毁灭门禁不要求 Multica 任务创建本地任务卡；cookbook 的五问、知识索引和验收采用对应模式的真实入口。Docs 文件夹为显式目标，私有 Markdown 迁移由项目维护者选定范围。
+[仓库工作流](../../../docs/workflows.md) 规定迁移、读取、后续创建及验收。在线 Docs 正文由平台版本控制，Git 门禁验证工程记录和本地引用。开工与预设提示词按仓库模式解释，毁灭门禁不要求 Multica 任务创建本地任务卡；cookbook 的五问、知识索引和验收采用对应模式的真实入口。Multica 下的 `cookbook new` 退出 1 并提示 Docs 创建命令，帮助和包 README 同步说明。CI 帮助按 Local 基线和 Multica 事件区分；mode 的非法值维持已有退出码 1，未知键和语法错误为 2。Docs 文件夹为显式目标，私有 Markdown 迁移由项目维护者选定范围。

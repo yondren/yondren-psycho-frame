@@ -53,7 +53,7 @@ const USAGE = `psycho-frame ${version} — 见山处（Yondren）精神力骨架
 命令:
   verify [--json] [--ci] [--base <ref> | --event <name> --event-file <file>]
                     文档门禁：链接/锚点、决策格式、任务头字段、字数预算、工作模式取值；
-                    destroy=on 时追加毁灭门禁（worktree 纪律、决策记录、task_key、凭据扫描、
+                    destroy=on 时追加毁灭门禁（按工作流校验任务、决策、提交、凭据、
                     destroyChecks 全量矩阵），此时 --base 必须显式提供；--json 输出机器可读结果
   scope|change-scope --base <ref> [--head <ref>]
                     四层改动面报告（base 必须显式提供）
@@ -71,7 +71,7 @@ const USAGE = `psycho-frame ${version} — 见山处（Yondren）精神力骨架
                     worktree 纪律检查：IN_PROGRESS 必须有 worktree、DONE 不留 worktree、
                     任务分支不在根 checkout 检出、各 worktree 的 core.hooksPath 互不相同
   cookbook new <slug> [--title <标题>] [--budget <正整数>]
-                    新增 docs/cookbook/<slug>.md 骨架、登记索引与字数预算；已存在时幂等跳过
+                    Local 新增 cookbook 骨架、登记索引与预算；Multica 用 workflow knowledge create
   upgrade [目录] [--dry-run] [--exit-code]
                     骨架一键升级：模板优先，被覆盖的本地改动自动备份到
                     .psycho-frame-upgrade/；配置增量合并；README.md 保留本地；加 --dry-run
@@ -94,7 +94,8 @@ const USAGE = `psycho-frame ${version} — 见山处（Yondren）精神力骨架
 示例:
   psycho-frame verify
   psycho-frame verify --base main
-  psycho-frame verify --ci --base origin/main
+  psycho-frame verify --ci --base origin/main  # Local
+  psycho-frame verify --ci --event pull_request --event-file <payload.json>  # Multica
   psycho-frame task start my-task
   psycho-frame task check
   psycho-frame scope --base main
@@ -135,17 +136,19 @@ const COMMAND_HELP = {
 仓库根 = cwd 的 git toplevel（无 git 时回退 cwd）。--json 输出
 { formatVersion, ok, count, destroy, ci, checks, notes, errors }。
 
-workMode.destroy=on 时追加毁灭门禁：worktree 纪律（psycho-frame task check 的项）、改动面必须
-带决策记录、每个提交含 task_key、凭据扫描，以及 .psycho-frame.json 的 destroyChecks 逐条执行
-（本地全量矩阵）。此时 --base 必须显式提供，且微小改动豁免不适用。
---ci 同样要求 --base，保留内容/提交/决策检查；本地 worktree 不在 CI 检查，矩阵由 workflow 执行。
-只有 destroy=off 且改动仅 tasks/reports 收尾时可免决策。
+workMode.destroy=on 时追加毁灭门禁：Local 校验 worktree 和 task_key，Multica 使用平台 checkout
+并校验 Issue-Key trailer。两者均要求有效决策、凭据扫描及 destroyChecks 逐条执行（本地矩阵）。
+此时本地验证必须显式提供 --base，微小改动豁免不适用。
+--ci 保留内容、提交、决策检查，由 CI 执行矩阵。Local 使用 --base；Multica 必须提供 GitHub 事件
+--event pull_request|push 和 --event-file <file>，并使用相应事件 checkout。
+只有 Local 的 destroy=off 且改动仅 tasks/reports 收尾时可免决策。
 
 示例:
   psycho-frame verify
   psycho-frame verify --json
   psycho-frame verify --base main
-  psycho-frame verify --ci --base origin/main
+  psycho-frame verify --ci --base origin/main  # Local
+  psycho-frame verify --ci --event pull_request --event-file <payload.json>  # Multica
 
 退出码: 0（通过）；1（门禁失败）；2（参数非法）
 `,
@@ -187,7 +190,7 @@ destroy=on 把 verify 拉满（见 psycho-frame help verify），默认 off，�
   psycho-frame mode set destroy=on
   psycho-frame mode reset
 
-退出码: 0（成功）；1（配置写回失败）；2（参数非法）
+退出码: 0（成功）；1（取值非法或配置读写失败）；2（命令语法或未知键）
 `,
   task: `psycho-frame task start <task_key> [--base <ref>] [--title <标题>]
 psycho-frame task check [--json]
@@ -213,11 +216,12 @@ BLOCKED/DEFERRED 必须写原因。destroy=on 时这些项并入 psycho-frame ve
 `,
   cookbook: `psycho-frame cookbook new <slug> [--title <标题>] [--budget <正整数>]
 
-新增一个 cookbook：写 docs/cookbook/<slug>.md 骨架（编号步骤 + 验证清单）、在
+Local 新增一个 cookbook：写 docs/cookbook/<slug>.md 骨架（编号步骤 + 验证清单）、在
 docs/cookbook/README.md 追加索引行、在 .psycho-frame.json 的 budgets 登记字数上限
 （默认 ${DEFAULT_BUDGET}）。文件已存在时幂等跳过，只补索引与预算缺项。
 
 slug 必须全小写连字符；缺 docs/cookbook/ 时中止（先 init 或 adopt 接入骨架）。
+Multica 直接将手册创建到 Docs，使用 workflow knowledge create；cookbook new 在该模式退出 1。
 判定标准与五问（什么时候该写 cookbook、写到哪一层）见 docs/cookbook/authoring-cookbooks.md。
 
 示例:
@@ -545,8 +549,13 @@ switch (cmd) {
     const root = resolveRoot()
     const sub = rest[0]
     if (sub === 'new') {
-      if (readWorkflow(root).mode === 'multica') {
-        fail('Multica cookbook 在 Docs 中创建，请用 workflow knowledge create --folder <UUID> --title <title> --content-file <path> --issue <id>', 1)
+      try {
+        if (readWorkflow(root).mode === 'multica') {
+          throw new Error('Multica cookbook 在 Docs 中创建，请用 workflow knowledge create --folder <UUID> --title <title> --content-file <path> --issue <id>')
+        }
+      } catch (error) {
+        console.error('psycho-frame cookbook new: ' + error.message)
+        process.exit(1)
       }
       let slug
       let title
