@@ -17,24 +17,16 @@
 `psycho-frame mode set` 持久化，`mode reset` 恢复默认。
 
 ## 文档门禁
+Multica 的知识正文和执行记录分别维护在 Docs 与 Issue。遇到 Docs 引用，用 `psycho-frame workflow knowledge read <path>` 加载正文；新文档、决策和 cookbook 走 [仓库工作流](docs/workflows.md)。
 - 每个事实只有一个家（one home per fact），其余位置只放相对链接。
-- 文档只写当前状态，不写变更史；变更史放 commit 与 reports/。
-- 每次非平凡变更必须在同一提交中新增或更新至少一条 decisions/ 决策记录。
+- 文档只写当前状态；变更史放 commit、Local reports 或 Multica Issue。
+- 每次非平凡变更必须在同一提交中新增或更新 decisions/ 决策证据。Multica 的完整决策正文归 Docs，提交保留其链接及必要工程证据。
 - 新增、移动、重命名文档后同步更新所属索引；提交前跑 `pnpm verify:docs`。
 
 ## 任务与并行
-- 任务状态真源在 tasks/（Git 内），开工前先登记任务并置 `IN_PROGRESS`。
-- 每个任务一个 git worktree：开工前 `psycho-frame task start <task_key>` 一条命令建分支、worktree、
-  任务卡与 hooks 隔离，`psycho-frame task check` 校验纪律；并行任务永不共享 checkout，流程见
-  [docs/cookbook/parallel-worktrees.md](docs/cookbook/parallel-worktrees.md)。
-- 骨架升级例外：`pnpm run doctor` 或 `psycho-frame upgrade --dry-run --exit-code` 报漂移时提出升级，
-  升级在根 checkout 原地进行、不建 worktree（[cookbook](docs/cookbook/skeleton-upgrade.md)）。
-- 提交信息必须包含 task_key；禁止 raw `--force` 推送，重写已推历史必须租约保护。
-- 提 issue / PR：正文结构与命令见 [docs/cookbook/submit-pr.md](docs/cookbook/submit-pr.md)（模板在
-  `.github/`）；agent 可以直接开单，但不自动合并、不自动关闭。
-- 推送：`git push origin main`（GitHub 主远端）+ `git push codeup main:mirror`（codeup 备份）；
-  远端拓扑与历史策略见
-  [decisions/implemented/architecture/2026-09-09-yondern-psycho-frame-oss.md](decisions/implemented/architecture/2026-09-09-yondern-psycho-frame-oss.md)。
+开工前读 [仓库工作流](docs/workflows.md)。Local 用 `psycho-frame task start/check` 和
+[任务卡](tasks/README.md)。Multica 从 Issue 与平台 checkout 开工，先在线校验。
+两种模式共用 [submit-pr](docs/cookbook/submit-pr.md)。禁止 raw `--force` 推送。
 
 ## 验证
 本地只跑与改动面匹配的最窄验证：先 `pnpm change-scope --base <ref>` 取改动面，再选覆盖该面的检查；

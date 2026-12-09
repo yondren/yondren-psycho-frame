@@ -2,7 +2,7 @@
 
 ## 范围
 
-- task_key:
+- task_key / Multica Issue:
 - 本次包含：
 - 本次不包含：
 
@@ -24,4 +24,4 @@
 
 ## 关联 issue
 
-Closes #
+<!-- Local 可关联 GitHub issue。Multica 用 PR 标题中的 Issue key。 -->

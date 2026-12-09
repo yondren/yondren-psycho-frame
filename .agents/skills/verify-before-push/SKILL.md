@@ -27,4 +27,4 @@ pnpm change-scope --base <已核验的父分支 ref>
 ## 4. 推送前核对
 
 - 远程 OID 未变（租约保护）；禁止 raw `--force`。
-- 提交信息含 task_key。
+- 提交包含当前 [仓库工作流](../../../docs/workflows.md) 要求的标识。

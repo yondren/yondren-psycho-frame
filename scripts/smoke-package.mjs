@@ -30,7 +30,8 @@ try {
   fs.writeFileSync(path.join(temp, 'package.json'), '{"private":true}')
   const registryConfig = 'registry=' + env.npm_config_registry + '\nstore-dir=' + path.join(temp, 'store') + '\n'
   fs.writeFileSync(path.join(temp, '.npmrc'), registryConfig)
-  run('pnpm', ['--registry=' + env.npm_config_registry, 'add', '--ignore-scripts', 'create-yondren-psycho-frame'], temp)
+  const shim = tarballs.find(file => path.basename(file).startsWith('create-yondren-psycho-frame-'))
+  run('pnpm', ['--registry=' + env.npm_config_registry, 'add', '--ignore-scripts', shim], temp)
   const create = path.join(temp, 'node_modules/create-yondren-psycho-frame/bin/create.mjs')
   const tutorial = fs.readFileSync(path.join(root, 'docs/cookbook/tutorial.md'), 'utf8')
   const commands = [...tutorial.matchAll(/```sh\n([\s\S]*?)```/g)].map(m => m[1]).join('\n')

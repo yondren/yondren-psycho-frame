@@ -1,5 +1,7 @@
 # 决策记录（Decision Notes）
 
+- [双模式仓库工作流](implemented/feature/2026-12-08-multica-workflow.md)。
+
 - [门禁与升级边界加固](implemented/testing/2026-09-21-project-assessment-hardening.md)。
 
 - [CLI 路径与版本合同](implemented/bug-fix/2026-09-21-cli-contract-alignment.md)。
@@ -11,6 +13,8 @@
 每个"为什么这么定 + 放弃了什么"的事实记一条。路径编码
 `{生命周期}/{类别}/yyyy-mm-dd-主题.md`，随状态变化在生命周期目录间移动。
 交叉引用只用相对 Markdown 链接，不用纯文本或编号，门禁机械校验。
+
+- [Multica 项目知识与执行工作流](implemented/feature/2026-12-08-multica-knowledge.md)。
 
 ## 生命周期
 

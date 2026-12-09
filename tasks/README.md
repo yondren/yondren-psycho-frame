@@ -1,7 +1,6 @@
 # 任务状态真源
 
-任务状态唯一真源在本目录（Git 内）。不使用外部 SaaS 看板（理由见
-[decisions/implemented/process/2026-09-07-doc-first-engineering-skeleton.md](../decisions/implemented/process/2026-09-07-doc-first-engineering-skeleton.md)）。
+本目录用于 local 工作流。Multica 的任务状态记录在 Issue。见 [仓库工作流](../docs/workflows.md)。
 
 ## 文件
 

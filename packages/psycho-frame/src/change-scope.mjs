@@ -138,8 +138,9 @@ export function changedPaths(report) {
 }
 
 // Internal snapshot API; the public scope v1 path schema stays unchanged.
-export function diffEntries(root, args) {
-  const parts = gitBytes(root, ['diff', '--raw', '--no-abbrev', '-z', '--no-renames',
+export function diffEntries(root, args, { rootCommit = false } = {}) {
+  const command = rootCommit ? ['diff-tree', '--root', '--no-commit-id', '-r'] : ['diff']
+  const parts = gitBytes(root, [...command, '--raw', '--no-abbrev', '-z', '--no-renames',
     '--no-ext-diff', '--no-textconv', ...args, '--']).toString('utf8').split('\0')
   const entries = []
   for (let i = 0; i < parts.length - 1; i += 2) {
@@ -151,12 +152,12 @@ export function diffEntries(root, args) {
 }
 
 export function commitSnapshots(root, mergeBaseSha, headSha) {
-  const commits = requireGitText(root, ['rev-list', '--reverse', mergeBaseSha + '..' + headSha], '无法读取提交范围')
+  const commits = requireGitText(root, ['rev-list', '--reverse', mergeBaseSha ? mergeBaseSha + '..' + headSha : headSha], '无法读取提交范围')
     .trim().split('\n').filter(Boolean)
   const snapshots = []
   for (const sha of commits) {
     const parents = requireGitText(root, ['rev-list', '--parents', '-n', '1', sha], '无法读取父提交').trim().split(' ').slice(1)
-    for (const entry of diffEntries(root, [parents[0] ?? mergeBaseSha, sha])) {
+    for (const entry of diffEntries(root, parents.length ? [parents[0], sha] : [sha], { rootCommit: parents.length === 0 })) {
       if (entry.status !== 'D') snapshots.push({ ...entry, source: 'commit:' + sha.slice(0, 12) })
     }
   }

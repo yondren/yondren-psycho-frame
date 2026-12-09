@@ -6,6 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { execFileSync } from 'node:child_process'
+import { readWorkflow, workflowOf } from './workflow.mjs'
+import { githubRange, issueTrailerErrors } from './workflow-ci.mjs'
 import { readConfig } from './work-mode.mjs'
 import { collectChangeScope, changedPaths, diffEntries, commitSnapshots, readBlob } from './change-scope.mjs'
 import { checkWorktrees, findTaskCard, currentBranch, readTaskCards } from './worktree.mjs'
@@ -66,12 +68,12 @@ export function scanSecrets(root, files, notes = []) {
   return errors
 }
 
-export function scanContentSnapshots(root, report) {
+export function scanContentSnapshots(root, report, { bootstrap = false } = {}) {
   const errors = [], notes = [], cache = new Map()
   const index = diffEntries(root, ['--cached', report.resolved.mergeBaseSha])
   const snapshots = [
     ...index.filter(e => e.status !== 'D').map(e => ({ ...e, source: 'index' })),
-    ...commitSnapshots(root, report.resolved.mergeBaseSha, report.resolved.headSha),
+    ...commitSnapshots(root, bootstrap ? null : report.resolved.mergeBaseSha, report.resolved.headSha),
   ]
   for (const entry of snapshots) {
     const label = '[' + entry.source + '] ' + entry.path
@@ -89,15 +91,15 @@ export function scanContentSnapshots(root, report) {
     } catch { errors.push(label + ': Git blob 读取失败') }
   }
   errors.push(...scanSecrets(root, changedPaths(report), notes).map(e => '[worktree] ' + e))
-  notes.push('内容扫描范围：index、worktree、' + report.resolved.mergeBaseSha.slice(0, 12) + '..' +
+  notes.push('内容扫描范围：index、worktree、' + (bootstrap ? '初始历史' : report.resolved.mergeBaseSha.slice(0, 12)) + '..' +
     report.resolved.headSha.slice(0, 12) + ' 提交；' + cache.size + ' 个不同 blob')
   return { errors, notes }
 }
 
 /** Net changes must retain a real decision, not a deleted path or a non-Markdown placeholder. */
-function hasDecision(root, report) {
-  const entries = diffEntries(root, [report.resolved.mergeBaseSha])
-  const candidates = [...entries.filter(e => ['A', 'M', 'T'].includes(e.status)).map(e => e.path), ...report.paths.untracked]
+function hasDecision(root, report, bootstrap = false) {
+  const entries = bootstrap ? [] : diffEntries(root, [report.resolved.mergeBaseSha])
+  const candidates = bootstrap ? git(root, ['ls-files', '-z']).split('\0') : [...entries.filter(e => ['A', 'M', 'T'].includes(e.status)).map(e => e.path), ...report.paths.untracked]
   return candidates.some(rel => {
     if (!/^decisions\/(implemented|proposed)\/[^/]+\/\d{4}-\d{2}-\d{2}-.+\.md$/.test(rel)) return false
     try {
@@ -149,8 +151,8 @@ export function runCheck(root, command) {
 }
 
 /** 改动面上 base..HEAD 的非合并提交（[{sha, subject, body}]）；无提交返回 []。 */
-function commitsSince(root, mergeBaseSha) {
-  const raw = git(root, ['log', '--no-merges', '--format=%H%x1f%s%x1f%b%x1e', mergeBaseSha + '..HEAD'])
+function commitsSince(root, mergeBaseSha, head = 'HEAD') {
+  const raw = git(root, ['log', '--no-merges', '--format=%H%x1f%s%x1f%b%x1e', mergeBaseSha ? mergeBaseSha + '..' + head : head])
   const out = []
   for (const block of raw.split('\x1e')) {
     if (block.trim() === '') continue
@@ -187,14 +189,18 @@ export function destroyGate(root, { base } = {}) {
     return { errors: [e.message], checks, notes }
   }
 
-  const tree = checkWorktrees(root)
-  errors.push(...tree.issues)
-  notes.push(...tree.notes)
+  const workflow = readWorkflow(root)
+  const local = workflow.mode === 'local'
+  if (local) {
+    const tree = checkWorktrees(root)
+    errors.push(...tree.issues)
+    notes.push(...tree.notes)
+  }
 
-  const task = activeTask(root)
-  if (task === null) {
+  const task = local ? activeTask(root) : null
+  if (local && task === null) {
     errors.push('毁灭模式要求改动绑定唯一任务：把当前分支名取成 task_key，或只留一个 IN_PROGRESS 任务卡')
-  } else if (!['IN_PROGRESS', 'DONE'].includes(task.status)) {
+  } else if (task && !['IN_PROGRESS', 'DONE'].includes(task.status)) {
     errors.push(`${task.file}: 当前任务状态为 ${String(task.status)}，毁灭模式下不允许提交（先解除 BLOCKED/DEFERRED）`)
   }
 
@@ -224,6 +230,7 @@ export function destroyGate(root, { base } = {}) {
     }
   }
 
+  if (!local) errors.push(...issueTrailerErrors(root, commitsSince(root, report.resolved.mergeBaseSha), workflow))
   const scan = scanContentSnapshots(root, report)
   errors.push(...scan.errors)
   notes.push(...scan.notes)
@@ -249,30 +256,52 @@ export function destroyGate(root, { base } = {}) {
 }
 
 /** Explicit CI contract: shared content rules, no local worktree or command-matrix execution. */
-export function ciGate(root, { base } = {}) {
-  const errors = [], checks = [], notes = ['CI 合同：worktree 存在性由本地 task check 检查；命令矩阵由 CI jobs 执行']
-  if (!base) return { errors: ['CI 门禁要求显式 --base <ref>，且 checkout 须包含基线历史'], checks, notes }
+export function ciGate(root, { base, event, eventFile } = {}) {
+  const errors = [], checks = [], notes = ['CI 合同：离线检查提交、文档、决策和凭据；CI jobs 执行业务矩阵']
   const config = readConfig(root)
-  destroyChecks(config) // Invalid matrix configuration must still be diagnosed.
-  const report = collectChangeScope({ root, base })
-  const files = changedPaths(report)
-  const substantive = files.some(f => !/^(tasks|reports)\//.test(f))
-  if (files.length && (config.workMode?.destroy === 'on' || substantive) && !hasDecision(root, report)) {
-    errors.push('CI 门禁要求改动面新增或更新有效决策；destroy=off 时仅任务/报告收尾可豁免')
+  const workflow = readWorkflow(root)
+  destroyChecks(config)
+  const range = event ? githubRange(root, event, eventFile) : { base }
+  if (range.skip) return { errors, checks, notes: [range.skip] }
+  if (!event && workflow.mode === 'multica') {
+    return { errors: ['Multica CI 要求 --event 与 --event-file 来校验事件、基线和提交'], checks, notes }
   }
-  const cards = readTaskCards(root).filter(c => ['IN_PROGRESS', 'DONE'].includes(c.status))
-  for (const commit of commitsSince(root, report.resolved.mergeBaseSha)) {
-    const message = commit.subject + '\n' + commit.body
-    if (!cards.some(c => new RegExp('(?:^|[^a-z0-9-])' + c.key + '(?:$|[^a-z0-9-])').test(message))) {
-      errors.push('提交 ' + commit.sha.slice(0, 8) + ' 未绑定 IN_PROGRESS/DONE 任务的 task_key')
+  const { bootstrap, multica } = range
+  if (!range.base && !bootstrap) {
+    return { errors: ['CI 门禁要求显式 --base <ref>，且 checkout 须包含基线历史'], checks, notes }
+  }
+  const identity = collectChangeScope({ root, base: range.base ?? 'HEAD', head: range.head })
+  const content = range.head ? collectChangeScope({ root, base: range.base ?? 'HEAD' }) : identity
+  if (range.base && !event) {
+    // Legacy local CI still guards transitions when called directly with a Git ref.
+    const rows = git(root, ['ls-tree', identity.resolved.baseSha, '--', '.psycho-frame.json'])
+    if (rows && workflowOf(JSON.parse(git(root, ['show', identity.resolved.baseSha + ':.psycho-frame.json']))).mode === 'multica') {
+      errors.push('撤回 Multica 工作流时须提供 GitHub 事件')
     }
   }
-  const scan = scanContentSnapshots(root, report)
+  const files = changedPaths(content)
+  const transition = range.baseWorkflow?.mode !== range.headWorkflow?.mode
+  const substantive = files.some(f => !/^(tasks|reports)\//.test(f))
+  if ((bootstrap || transition || (files.length && (multica || config.workMode?.destroy === 'on' || substantive))) &&
+      !hasDecision(root, content, bootstrap)) {
+    errors.push('CI 门禁要求改动面新增或更新有效决策；local 且 destroy=off 时仅任务/报告收尾可豁免')
+  }
+  const commits = commitsSince(root, bootstrap ? null : identity.resolved.mergeBaseSha, identity.resolved.headSha)
+  if (multica) errors.push(...issueTrailerErrors(root, commits, multica, range.issueKey))
+  if (!multica || transition) {
+    const cards = readTaskCards(root).filter(c => ['IN_PROGRESS', 'DONE'].includes(c.status))
+    for (const commit of commits) {
+      const message = commit.subject + '\n' + commit.body
+      if (!cards.some(c => new RegExp('(?:^|[^a-z0-9-])' + c.key + '(?:$|[^a-z0-9-])').test(message))) {
+        errors.push('提交 ' + commit.sha.slice(0, 8) + ' 未绑定 IN_PROGRESS/DONE 任务的 task_key')
+      }
+    }
+  }
+  const scan = scanContentSnapshots(root, content, { bootstrap })
   errors.push(...scan.errors)
   notes.push(...scan.notes)
-  // Full current tree also covers bootstrap baselines without manufacturing a parent commit.
   const tracked = git(root, ['ls-files', '-z']).split('\0').filter(Boolean)
   errors.push(...scanSecrets(root, tracked, notes).map(e => '[CI tracked] ' + e))
-  notes.push('CI 额外检查当前全部受 Git 跟踪的文件；基线提交之前的历史不在范围内')
+  notes.push('CI 额外检查当前全部受 Git 跟踪的文件')
   return { errors, checks, notes }
 }

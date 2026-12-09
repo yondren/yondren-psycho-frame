@@ -3,6 +3,8 @@
 本文件定义文档分层、书写规则与反腐化自查清单。写作或审查文档前先读本文件；
 机器门禁为 `pnpm verify:docs`（[verify-docs.mjs](../packages/psycho-frame/src/verify-docs.mjs)）。
 
+Multica 使用项目 Docs 和 Issue 承载知识、决策与执行记录；Agent 的入口、文件链接与工程门禁按 [仓库工作流](workflows.md) 加载。下表说明知识分层。
+
 ## 分层：每个事实只有一个家
 
 | 层级 | 职责 | 不归它管 |
