@@ -70,8 +70,9 @@ export function currentBranch(root) {
 }
 
 /** 任务卡：tasks/yyyy-mm-dd-<task_key>.md，返回 [{ file, key, status, text }]（相对根的路径）。 */
-export function readTaskCards(root) {
-  const dir = path.join(root, 'tasks')
+export function readTaskCards(root, { archived = false } = {}) {
+  const relativeDir = archived ? 'tasks/archived' : 'tasks'
+  const dir = path.join(root, relativeDir)
   if (!fs.existsSync(dir)) return []
   const cards = []
   for (const name of fs.readdirSync(dir).sort()) {
@@ -79,13 +80,13 @@ export function readTaskCards(root) {
     if (m === null) continue
     const text = fs.readFileSync(path.join(dir, name), 'utf8')
     const field = key => new RegExp(`^- ${key}: (.+)$`, 'm').exec(text)?.[1]?.trim()
-    cards.push({ file: `tasks/${name}`, key: m[2], status: field('status') ?? null, text })
+    cards.push({ file: `${relativeDir}/${name}`, key: m[2], status: field('status') ?? null, text })
   }
   return cards
 }
 
 export function findTaskCard(root, key) {
-  return readTaskCards(root).find(c => c.key === key) ?? null
+  return [...readTaskCards(root), ...readTaskCards(root, { archived: true })].find(c => c.key === key) ?? null
 }
 
 /** 某 worktree 解析后的 core.hooksPath（相对值按其根解析）；未设置返回 null。 */
@@ -323,7 +324,7 @@ function prepareHooks(root, worktreePath, key) {
 }
 
 function taskStateError(root, key) {
-  const cards = readTaskCards(root).filter(c => c.key === key)
+  const cards = [...readTaskCards(root), ...readTaskCards(root, { archived: true })].filter(c => c.key === key)
   if (cards.length > 1) return '同一 task_key 存在多张卡片，请先消除歧义'
   if (cards.length && cards[0].status !== 'IN_PROGRESS') {
     return '任务 ' + key + ' 状态为 ' + cards[0].status + '；start 不隐式重开任务，请使用新 key 或先明确恢复任务状态'

@@ -33,6 +33,14 @@ psycho-frame doctor --multica --issue <issue-uuid-or-key> \
 
 目标分支当前 SHA 必须包含在 checkout 中。资源显式 ref 须匹配分支名，未填 ref 时使用 GitHub 默认分支。`doctor --multica` 接受 `--json`。`destroy=on` 的 Multica 本地验证需要显式 `--base`，逐提交检查 Issue trailer、决策、凭据及本地矩阵。
 
+## 仓库内整理
+
+```sh
+psycho-frame workflow tidy --dry-run --json
+```
+
+在根 checkout 离线整理 DONE 任务。任务和报告进入 `tasks/archived/`、`reports/archived/`，原编号及附件保留，Markdown 链接随路径更新。可同时指定 `--from-template <旧发布包/template>` 与可重复的 `--retire-prompt <.agents/skills/name/SKILL.md>`，预览中仅清理经确认停用且内容与旧模板一致、没有其他目录文件或文档引用的技能。确认预览后用相同参数将 `--dry-run` 换成 `--apply <id>`。执行后用 verify 和 Git diff 核对归档，重复预览无改动。
+
 ## 从 0.6.0 切换
 
 1. 在干净的根 checkout 建迁移分支。从发布包解出 `package/template/` 作为旧模板。备好同版本的候选 CLI 依赖，有锁文件时由维护者更新并提交。

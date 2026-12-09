@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util'
 import { readBinding, readWorkflow, validateTarget, workflowOf } from './workflow.mjs'
 import { createKnowledge, knowledgeMigration, readKnowledge } from './workflow-knowledge.mjs'
 import { detachWorkflow } from './workflow-detach.mjs'
+import { tidyWorkflow } from './workflow-tidy.mjs'
 import { describePlan, executeMigration, migrationPlan } from './workflow-migrate.mjs'
 
 const string = { type: 'string' }
@@ -98,8 +99,18 @@ export function runWorkflow(root, args) {
   let values
   const fullMigration = command === 'migrate' && rest.includes('--detach')
   try {
-    if (!['show', 'check', 'migrate'].includes(command)) throw new Error('可用子命令：show、check、migrate')
-    values = parseOptions(rest, { json: boolean, ...(command === 'migrate' ? (fullMigration ? detach : migration) : command === 'check' ? online : {}) }).values
+    if (command === 'tidy') {
+      values = parseOptions(rest, { json: boolean, 'dry-run': boolean, apply: string,
+        'from-template': string, 'retire-prompt': { ...string, multiple: true } }).values
+      if (Boolean(values['dry-run']) === Boolean(values.apply) || values.apply === '') {
+        throw new Error('指定 --dry-run 或 --apply <id>')
+      }
+      if (values.apply && !/^[a-f0-9]{64}$/.test(values.apply)) throw new Error('整理操作 ID 须为 64 位 SHA-256')
+      if (values['retire-prompt']?.length && !values['from-template']) throw new Error('清理提示词时须提供 --from-template')
+    } else {
+      if (!['show', 'check', 'migrate'].includes(command)) throw new Error('可用子命令：show、check、migrate、tidy')
+      values = parseOptions(rest, { json: boolean, ...(command === 'migrate' ? (fullMigration ? detach : migration) : command === 'check' ? online : {}) }).values
+    }
     if (command === 'migrate') {
       const actions = ['dry-run', 'apply', 'resume', 'rollback'].filter(name => values[name] !== undefined)
       if (actions.length !== 1) throw new Error('指定 --dry-run、--apply、--resume 或 --rollback 中的一项')
@@ -131,7 +142,9 @@ export function runWorkflow(root, args) {
 
   let result
   try {
-    if (command === 'show') {
+    if (command === 'tidy') {
+      result = tidyWorkflow(root, values)
+    } else if (command === 'show') {
       result = { schemaVersion: 1, ok: true, workflow: readWorkflow(root) }
     } else if (command === 'check') {
       result = { schemaVersion: 1, ok: true, ...checkMultica(root, values) }

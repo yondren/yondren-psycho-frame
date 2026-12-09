@@ -1,5 +1,7 @@
 # 决策记录（Decision Notes）
 
+- [离线整理](implemented/feature/2026-12-09-local-tidy.md)。
+
 - [导入历史后移除消费者仓库骨架](implemented/feature/2026-12-08-multica-detach.md)。
 
 - [双模式仓库工作流](implemented/feature/2026-12-08-multica-workflow.md)。
