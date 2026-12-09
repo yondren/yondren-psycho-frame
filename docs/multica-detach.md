@@ -1,6 +1,6 @@
 # 完整迁移至 Multica
 
-Psycho Frame 0.8.0 的 `workflow migrate --detach` 从消费者仓库导入历史，并在平台回读通过后清理骨架。0.6.0 和 0.7.0 候选项目都可作为迁移来源。仓库日常离线开工继续使用 `init`、`adopt` 和 `task start`。双模式切换见[仓库工作流](workflows.md)。
+Psycho Frame 的 `workflow migrate --detach` 从消费者仓库导入历史，并在平台回读通过后清理骨架。0.6.0 和 0.7.0 候选项目都可作为迁移来源。仓库日常离线开工继续使用 `init`、`adopt` 和 `task start`。双模式切换见[仓库工作流](workflows.md)。
 
 ## 准备
 
@@ -30,6 +30,21 @@ psycho-frame workflow migrate --detach --rollback <id> --json
 ```
 
 操作日志保存原新标识，平台写入结果未知时按源标识回读。远端同名内容冲突或本地发生后续编辑时，命令报告冲突并保护现有内容。旧备份里的 pnpm 清理计划与当前版本生成的结果不一致时，先回滚再重新预览。强制终止进程后，确认原进程已退出再移除 Git 私有目录中的 `psycho-frame/migrate.lock` 与备份父目录内对应的 `<id>.lock`。语法错误退出 2。阻塞或执行错误退出 1。预览无阻塞、执行完成及重复确认退出 0。使用 `--json` 时，失败诊断和正常结果均进入 stdout。
+
+### 将已完成任务归档到 Docs
+
+在预览和应用中加 `--archive-done`。它按状态映射的结果分流。映射到 `done` 的任务放入目标 Docs 下的「归档任务」子文件夹，以原任务编号为标题。其他任务创建未分派的 Issue。默认按完整任务清单创建 Issue。预览的 `taskCounts` 分别给出 Issue 与归档 Doc 的数量，`tasks` 中每条任务的 `destination` 为 `issue` 或 `doc`。续跑与回滚使用同一计划 ID 和备份，并从备份读取归档模式。
+
+归档 Doc 包含任务正文、对应报告与附件清单。跨任务的 Markdown 链接指向目标 Issue 或归档 Doc。迁移索引可以按原任务编号找到归档，`mapping.json` 的 `archivedTasks` 保存归档 Doc 和附件清单的 UUID。任务若已有旧计划创建的迁移 Issue，归档模式会报告冲突，可继续用旧计划完成迁移。
+
+归档附件分片保存在同一 Docs 文件夹内。用归档正文提供的附件清单 Doc UUID 恢复原始字节。命令使用当前 Multica CLI 的 Docs 访问权限，校验 SHA-256 后创建新的本地文件。如果未设置 `MULTICA_WORKSPACE_ID`，需显式传入 `--workspace`。
+
+```sh
+psycho-frame workflow archive-download <manifest-doc-uuid> \
+  --workspace <workspace-uuid> --output <new-file>
+```
+
+## 清理前验证
 
 Docs 回读允许平台规范化普通文本实体、空行和列表续行缩进，也允许去掉紧凑列表项的段落包装，或将纯文本网址转成指向原网址的链接。正文、项内段落、列表层级、链接目标和代码内容都要一致。续跑复用原 Doc ID。追加「迁移引用」或调整顶层 Markdown 缩进时，平台按刚核对的完整原文做精确替换，再回读最终正文。旧版写入合并了有序列表时，续跑核对首两版历史以及正文和链接，再恢复列表与标题边界。并发编辑导致原文无法匹配或回读出现额外内容时，命令保留人工编辑并在清理前停止。
 

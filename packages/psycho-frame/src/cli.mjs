@@ -263,13 +263,15 @@ psycho-frame workflow migrate --to local|multica --dry-run|--apply <id> [参数]
 psycho-frame workflow migrate --resume <id> | --rollback <id>
 psycho-frame workflow migrate --detach --to multica --workspace <UUID> --project <UUID> --folder <UUID>
   (--dry-run | --apply <id>) [--from-template <path>] [--keep <path>] [--remove <path>]
-  [--status-map <file>] [--backup-dir <path>] [--json]
+  [--status-map <file>] [--archive-done] [--backup-dir <path>] [--json]
 psycho-frame workflow migrate --detach (--resume <id> | --rollback <id>) [--backup-dir <path>] [--json]
+psycho-frame workflow archive-download <Doc UUID> --output <path> [--workspace <UUID>] [--json]
 psycho-frame workflow knowledge migrate --folder <UUID> --file <path> [--file <path>] --issue <id> --dry-run|--apply <id>
 psycho-frame workflow knowledge read <path> [--workspace <UUID>]
 psycho-frame workflow knowledge create --folder <UUID> --title <title> --content-file <path> --issue <id>
 
 完整迁移先生成只读计划和备份，回读 Issue、Docs、Skills 后清理骨架。--keep、--remove 可重复。
+--archive-done 将映射为 done 的任务归档到 Docs。默认所有任务建 Issue。续跑沿用原计划。
 备份目录默认 ~/.psycho-frame-backups，须位于仓库之外。语法错误退出 2；执行失败或预览有阻塞退出 1。
 双模式 Multica 目标参数: --repo --base-branch --issue-prefix --workspace --project [--remote] [--issue]。
 迁移选项: --from-template <发布包 template/> --handoff <JSON> --keep <路径> --cli-package <版本|file:tarball> --add-repo-resource。

@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util'
 import { readBinding, readWorkflow, validateTarget, workflowOf } from './workflow.mjs'
 import { createKnowledge, knowledgeMigration, readKnowledge } from './workflow-knowledge.mjs'
 import { detachWorkflow } from './workflow-detach.mjs'
+import { downloadArchivedAttachment } from './workflow-detach-attachments.mjs'
 import { describePlan, executeMigration, migrationPlan } from './workflow-migrate.mjs'
 
 const string = { type: 'string' }
@@ -18,7 +19,7 @@ const migration = {
 
 const detach = {
   to: string, detach: boolean, workspace: string, project: string, folder: string,
-  'from-template': string, 'status-map': string, 'backup-dir': string,
+  'from-template': string, 'status-map': string, 'backup-dir': string, 'archive-done': boolean,
   keep: { ...string, multiple: true }, remove: { ...string, multiple: true },
   'dry-run': boolean, apply: string, resume: string, rollback: string,
 }
@@ -96,10 +97,18 @@ export function runWorkflow(root, args) {
   const [command, ...rest] = args
   if (command === 'knowledge') return runKnowledge(root, rest)
   let values
+  let archiveDoc
   const fullMigration = command === 'migrate' && rest.includes('--detach')
   try {
-    if (!['show', 'check', 'migrate'].includes(command)) throw new Error('可用子命令：show、check、migrate')
-    values = parseOptions(rest, { json: boolean, ...(command === 'migrate' ? (fullMigration ? detach : migration) : command === 'check' ? online : {}) }).values
+    if (command === 'archive-download') {
+      const parsed = parseOptions(rest, { json: boolean, workspace: string, output: string }, true)
+      values = parsed.values
+      if (parsed.positionals.length !== 1 || !values.output) throw new Error('用 archive-download <Doc UUID> --output <path> 恢复附件')
+      archiveDoc = parsed.positionals[0]
+    } else {
+      if (!['show', 'check', 'migrate'].includes(command)) throw new Error('可用子命令：show、check、migrate、archive-download')
+      values = parseOptions(rest, { json: boolean, ...(command === 'migrate' ? (fullMigration ? detach : migration) : command === 'check' ? online : {}) }).values
+    }
     if (command === 'migrate') {
       const actions = ['dry-run', 'apply', 'resume', 'rollback'].filter(name => values[name] !== undefined)
       if (actions.length !== 1) throw new Error('指定 --dry-run、--apply、--resume 或 --rollback 中的一项')
@@ -131,7 +140,10 @@ export function runWorkflow(root, args) {
 
   let result
   try {
-    if (command === 'show') {
+    if (archiveDoc) {
+      const workspace = values.workspace ?? process.env.MULTICA_WORKSPACE_ID
+      result = { schemaVersion: 1, ok: true, ...downloadArchivedAttachment(root, workspace, archiveDoc, values.output) }
+    } else if (command === 'show') {
       result = { schemaVersion: 1, ok: true, workflow: readWorkflow(root) }
     } else if (command === 'check') {
       result = { schemaVersion: 1, ok: true, ...checkMultica(root, values) }

@@ -98,7 +98,8 @@ for (const version of ['0.6.0', '0.7.0-rc.0']) {
     const { root, state, backup, options, invoke, run } = setup(t, version)
     const platformBefore = fs.readFileSync(state, 'utf8')
     const gitBefore = gitIn(root, 'status', '--porcelain=v1')
-    const preview = invoke([...options, '--dry-run'], 0)
+    const previousCli = process.env.PF_DETACH_080_CLI
+    const preview = invoke([...options, '--dry-run'], 0, previousCli)
     assert.equal(invoke([...options, '--dry-run'], 0).id, preview.id)
     assert.equal(fs.existsSync(backup), false)
     assert.equal(gitIn(root, 'status', '--porcelain=v1'), gitBefore)
@@ -108,7 +109,7 @@ for (const version of ['0.6.0', '0.7.0-rc.0']) {
     assert.deepEqual(preview.tasks.find(task => task.key === 'blocked').attachments.map(entry => entry.path),
       ['reports/blocked/result.bin'])
 
-    const failed = invoke([...options, '--apply', preview.id], 1)
+    const failed = invoke([...options, '--apply', preview.id], 1, previousCli)
     assert.equal(failed.phase, 'backed-up')
     assert.ok(fs.existsSync(path.join(root, '.psycho-frame.json')))
     const complete = invoke(['--resume', preview.id], 0)
@@ -159,6 +160,8 @@ for (const version of ['0.6.0', '0.7.0-rc.0']) {
     assert.equal(gitIn(root, 'status', '--porcelain=v1'), gitBefore)
     assert.equal(fs.statSync(path.join(root, '.psycho-frame.json')).mode & 0o777, 0o640)
     assert.equal(JSON.parse(fs.readFileSync(state)).issues.length, 5)
+    const conflict = invoke([...options, '--archive-done', '--dry-run'], 1)
+    assert.ok(conflict.blockers.includes('拟归档任务已有迁移 Issue，请沿用原计划：done'))
   })
 }
 
@@ -561,11 +564,112 @@ test('detach help aliases and invalid arguments are side-effect free', t => {
   const help = run(['help', 'workflow'])
   assert.equal(help.status, 0)
   assert.match(help.stdout, /--detach/)
+  assert.match(help.stdout, /--archive-done/)
+  assert.match(help.stdout, /archive-download/)
   for (const args of [['workflow', '--help'], ['workflow', 'migrate', '--help'], ['workflow', 'migrate', '-h']]) {
     assert.equal(run(args).stdout, help.stdout)
   }
-  for (const args of [['--dry-run'], ['--apply'], ['--unknown'], ['--resume', '']]) {
+  for (const args of [['--dry-run'], ['--apply'], ['--unknown'], ['--resume', ''], ['--resume', 'x', '--archive-done']]) {
     assert.equal(invoke(args, 2).phase, 'arguments')
   }
   assert.equal(fs.readFileSync(state, 'utf8'), before)
+})
+
+test('archive-done routes mapped statuses, resolves cross-task links and resumes without duplicates', t => {
+  const { root, state, options, invoke, run } = setup(t, '0.7.0-rc.0', {
+    fileMarkers: true, fail: 'issue edit after write',
+  })
+  const readPlatform = () => JSON.parse(fs.readFileSync(state))
+  const writePlatform = value => fs.writeFileSync(state, JSON.stringify(value))
+  const binary = Buffer.alloc(49_200, 0xe3)
+  const attachment = 'reports/done/file.bin'
+  write(root, attachment, binary)
+  write(root, 'reports/done.md', '# Report\n\n[File](done/file.bin) and [Ready](../tasks/2026-01-01-ready.md).\n')
+  write(root, 'reports/blocked.md', '# Report\n\n[Evidence](blocked/result.bin) and [Archived report](done.md).\n')
+  fs.appendFileSync(path.join(root, 'tasks/2026-01-01-ready.md'), '\n[Archived task](2026-01-01-done.md).\n')
+  fs.appendFileSync(path.join(root, 'tasks/2026-01-01-done.md'), '\n[From card](../reports/done/file.bin).\n')
+  const statusMap = write(path.dirname(state), 'statuses.json', '{"DEFERRED":"done"}')
+  const args = [...options, '--status-map', statusMap, '--archive-done']
+  const original = fs.readFileSync(state, 'utf8')
+  const preview = invoke([...args, '--dry-run'], 0)
+  assert.equal(fs.readFileSync(state, 'utf8'), original)
+  assert.deepEqual(preview.taskCounts, { issues: 3, archivedDocs: 2 })
+  assert.deepEqual(preview.tasks.filter(task => task.destination === 'doc').map(task => task.key), ['deferred', 'done'])
+  assert.deepEqual(preview.tasks.find(task => task.key === 'done').attachments.map(item => item.path), [attachment])
+  assert.notEqual(invoke([...options, '--status-map', statusMap, '--dry-run'], 0).id, preview.id)
+  assert.equal(invoke([...options, '--status-map', statusMap, '--apply', preview.id], 1).phase, 'migrate')
+
+  const failed = invoke([...args, '--apply', preview.id], 1)
+  assert.equal(failed.phase, 'backed-up')
+  assert.match(failed.error, /issue edit-description/)
+  const interrupted = readPlatform()
+  assert.equal(interrupted.issues.length, 3)
+  assert.ok(fs.existsSync(path.join(root, attachment)))
+  const docId = failed.mapping.archivedTasks.done.id
+  const manifestId = failed.mapping.archivedTasks.done.attachments[attachment]
+  assert.ok(manifestId)
+  assert.equal(invoke([...options, '--apply', preview.id], 1).phase, 'migrate')
+
+  const corrupted = structuredClone(interrupted)
+  const chunk = corrupted.docs.find(row => row.content.includes('"index":1'))
+  chunk.content = chunk.content.replace(/"data":"./, '"data":"Z')
+  writePlatform(corrupted)
+  const output = path.join(path.dirname(state), 'restored.bin')
+  const download = () => run(['workflow', 'archive-download', manifestId, '--output', output, '--json'])
+  assert.match(JSON.parse(download().stdout).error, /摘要或分片不匹配/)
+  assert.equal(fs.existsSync(output), false)
+  assert.match(invoke(['--resume', preview.id], 1).error, /归档附件 Docs 正文冲突/)
+  assert.ok(fs.existsSync(path.join(root, attachment)))
+
+  const edited = structuredClone(interrupted)
+  const firstIssue = edited.issues[0]
+  firstIssue.description = firstIssue.description.replace('# Report', '# Human edit')
+  writePlatform(edited)
+  assert.match(invoke(['--resume', preview.id], 1).error, /Issue 归属、分派或正文存在冲突/)
+  assert.equal(readPlatform().issues[0].description, firstIssue.description)
+  writePlatform(interrupted)
+  const resumed = invoke(['--resume', preview.id], 0)
+  assert.equal(resumed.phase, 'complete')
+  assert.deepEqual(resumed.mapping.tasks, failed.mapping.tasks)
+  assert.deepEqual(resumed.mapping.archivedTasks, failed.mapping.archivedTasks)
+  const platform = readPlatform()
+  assert.equal(platform.issues.length, 3)
+  assert.equal(platform.docs.length, interrupted.docs.length + 1)
+  const archived = platform.docs.find(row => row.id === docId)
+  assert.equal(archived.title, 'done')
+  assert.ok(archived.content.includes('preserve justification for DONE'))
+  assert.ok(archived.content.includes('[Ready](mention://issue/' + resumed.mapping.tasks.ready.id + ')'))
+  assert.ok(archived.content.includes('[File](mention://doc/' + manifestId + ')'))
+  assert.ok(archived.content.includes('[From card](mention://doc/' + manifestId + ')'))
+  assert.ok(platform.issues.find(issue => issue.id === resumed.mapping.tasks.ready.id)
+    .description.includes('[Archived task](mention://doc/' + docId + ')'))
+  assert.ok(platform.issues.find(issue => issue.id === resumed.mapping.tasks.blocked.id)
+    .description.includes('[Archived report](mention://doc/' + docId + ')'))
+  assert.ok(platform.docs.find(row => row.id === resumed.mapping.index).content.includes('[done](mention://doc/' + docId + ')'))
+  assert.equal(fs.existsSync(path.join(root, attachment)), false)
+  const restored = download()
+  assert.equal(restored.status, 0, restored.stdout + restored.stderr)
+  assert.deepEqual(fs.readFileSync(output), binary)
+  assert.match(JSON.parse(download().stdout).error, /EEXIST/)
+  assert.equal(invoke(['--resume', preview.id], 0).phase, 'unchanged')
+  assert.deepEqual(readPlatform(), platform)
+})
+
+test('archive-done can archive every task when no Issue status allows inert creation', t => {
+  const { root, state, options, invoke } = setup(t, '0.6.0', { fail: null })
+  const platform = JSON.parse(fs.readFileSync(state))
+  platform.activeStatuses = true
+  fs.writeFileSync(state, JSON.stringify(platform))
+  const mapping = Object.fromEntries(['NOT_STARTED', 'IN_PROGRESS', 'BLOCKED', 'DEFERRED'].map(status => [status, 'done']))
+  const statusMap = write(path.dirname(state), 'statuses.json', JSON.stringify(mapping))
+  const args = [...options, '--status-map', statusMap, '--archive-done']
+  const preview = invoke([...args, '--dry-run'], 0)
+  assert.deepEqual(preview.taskCounts, { issues: 0, archivedDocs: 5 })
+  const complete = invoke([...args, '--apply', preview.id], 0)
+  assert.equal(complete.phase, 'complete')
+  assert.deepEqual(complete.mapping.tasks, {})
+  assert.equal(Object.keys(complete.mapping.archivedTasks).length, 5)
+  assert.ok(complete.mapping.archivedTasks.blocked.attachments['reports/blocked/result.bin'])
+  assert.equal(JSON.parse(fs.readFileSync(state)).issues.length, 0)
+  assert.equal(fs.existsSync(path.join(root, '.psycho-frame.json')), false)
 })

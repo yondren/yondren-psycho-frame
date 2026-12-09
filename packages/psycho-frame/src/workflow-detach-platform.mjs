@@ -5,6 +5,7 @@ import { atomicWrite } from './workflow-migrate.mjs'
 import { git, githubRepo, multica } from './workflow.mjs'
 import { DEFAULT_STATUSES, markdownLinks, relativeLink } from './workflow-detach-plan.mjs'
 import { decode, json, sha256 } from './workflow-detach-backup.mjs'
+import { archiveAttachment } from './workflow-detach-attachments.mjs'
 import { docLinkDestinations, docWriteBody, hasCollapsedDocLists, matchesDocBody } from './workflow-detach-docs.mjs'
 
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
@@ -40,7 +41,9 @@ export function platformFor(root, values) {
   // Issue create has no --no-start. Use a handler-free column for initial creation.
   const inert = new Set(steps.filter(step => step.handler?.type === 'none').map(step => step.status_key))
   const staging = ['backlog', 'todo', ...inert].find(status => inert.has(status))
-  if (!staging) throw new Error('目标工作流需要一个无自动处理器的初始状态')
+  if (!staging && !values.archiveDone && !values['archive-done']) {
+    throw new Error('目标工作流需要一个无自动处理器的初始状态')
+  }
   return { workspace, project, folder, statuses, staging, inert, call, getDoc }
 }
 
@@ -103,17 +106,34 @@ function originLink(root, record, name, raw) {
   } catch { return null }
 }
 
+const isArchived = (record, task) => record.archiveDone && task.mappedStatus === 'done'
+const archiveFolder = '归档任务'
+const docLink = id => 'mention://doc/' + id
+
 export function platformPreview(record, target) {
   const rows = record.tasks.length ? issueRows(target) : []
   const folder = folderReader(target, target.folder, namespaceFor(record))()
   const documents = folder ? target.call('doc', 'list').docs : []
   const skills = record.skills.length ? target.call('skill', 'list') : []
-  return {
-    tasks: record.tasks.map(task => ({
+  const archives = folder && record.archiveDone ? folderReader(target, folder.id, archiveFolder)() : null
+  const tasks = record.tasks.map(task => {
+    const archived = isArchived(record, task)
+    const existing = archived
+      ? documents.some(row => row.folder_id === archives?.id && row.title === task.key)
+      : rows.some(row => row.description?.startsWith(sourceMarker(record, 'task', task.key) + '\n'))
+    return {
       key: task.key, path: task.path, title: task.title, status: task.status, mappedStatus: task.mappedStatus,
       dates: task.dates, reports: task.reports.map(report => report.path), attachments: task.attachments,
-      action: rows.some(row => row.description?.startsWith(sourceMarker(record, 'task', task.key) + '\n')) ? 'verify-existing' : 'create',
-    })),
+      action: existing ? 'verify-existing' : 'create',
+      ...(record.archiveDone ? { destination: archived ? 'doc' : 'issue' } : {}),
+    }
+  })
+  const archivedCount = tasks.filter(row => row.destination === 'doc').length
+  const conflicts = archiveBlockers(record, target, rows)
+  return {
+    tasks,
+    ...(record.archiveDone ? { archiveDone: true, taskCounts: { issues: tasks.length - archivedCount, archivedDocs: archivedCount } } : {}),
+    ...(conflicts.length ? { ok: false, blockers: [...record.blockers, ...conflicts] } : {}),
     documents: record.docs.map(doc => ({
       path: doc.path, orphan: Boolean(doc.orphan), sha256: sha256(doc.text),
       action: documents.some(row => row.title === doc.path) ? 'verify-existing' : 'create',
@@ -124,11 +144,22 @@ export function platformPreview(record, target) {
   }
 }
 
+function archiveBlockers(record, target, rows) {
+  if (!record.archiveDone) return []
+  const conflicts = record.tasks.filter(task => isArchived(record, task) &&
+    rows.some(row => row.description?.startsWith(sourceMarker(record, 'task', task.key) + '\n')))
+    .map(task => '拟归档任务已有迁移 Issue，请沿用原计划：' + task.key)
+  if (!target.staging && record.tasks.some(task => !isArchived(record, task))) {
+    conflicts.push('目标工作流需要一个无自动处理器的初始状态')
+  }
+  return conflicts
+}
+
 const namespaceFor = record => 'Psycho Frame ' + record.project.slice(0, 8) + ' ' + record.source.slice(0, 12)
 const skillName = (record, name) => 'pf-' + record.project.slice(0, 8) + '-' + record.source.slice(0, 12) + '-' + name
 
-function taskBody(root, record, task) {
-  const render = source => redactActiveMentions(markdownLinks(source.path, source.text, (name, raw) => {
+function taskBody(root, record, task, renderSource) {
+  const render = source => redactActiveMentions(renderSource ? renderSource(source) : markdownLinks(source.path, source.text, (name, raw) => {
     if (task.attachments.some(entry => entry.path === name)) return '#已迁移附件'
     if (task.reports.some(report => report.path === name)) return '#历史报告-' + (task.reports.findIndex(report => report.path === name) + 1)
     if (record.mapping.docs[name]) return 'mention://doc/' + record.mapping.docs[name]
@@ -190,10 +221,16 @@ function verifyTaskBody(actual, expected, attachments) {
   return ids
 }
 
-function importTasks(root, record, target, read, scratch, save) {
+function savedIssueBody(record, task, description) {
+  const saved = record.finalIssueBodies?.[task.key]
+  if (!saved || typeof description !== 'string') return null
+  const prefix = description.slice(0, saved.length)
+  return sha256(prefix) === saved.sha256 ? prefix : null
+}
+
+function importTasks(root, record, target, read, scratch, save, known) {
   const verifiedAttachments = new Map()
-  const known = record.tasks.length ? issueRows(target) : []
-  for (const task of record.tasks) {
+  for (const task of record.tasks.filter(task => !isArchived(record, task))) {
     const marker = sourceMarker(record, 'task', task.key)
     const find = (rows = issueRows(target)) => unique(rows, row => row.description?.startsWith(marker + '\n'), task.key)
     const expected = taskBody(root, record, task)
@@ -220,7 +257,8 @@ function importTasks(root, record, target, read, scratch, save) {
     const get = () => target.call('issue', 'get', found.id)
     let row = get()
     const verify = () => {
-      const ids = typeof row.description === 'string' ? verifyTaskBody(row.description, expected, task.attachments) : null
+      const body = savedIssueBody(record, task, row.description) ?? expected
+      const ids = typeof row.description === 'string' ? verifyTaskBody(row.description, body, task.attachments) : null
       if (row.id !== found.id || row.workspace_id !== target.workspace || row.project_id !== target.project ||
           row.assignee_id || row.title !== task.title || !ids) {
         throw new Error('Issue 归属、分派或正文存在冲突：' + task.key)
@@ -283,8 +321,10 @@ function importSkills(record, target, scratch, save) {
 }
 
 function migratedDocLink(record, name) {
-  if (record.mapping.docs[name]) return 'mention://doc/' + record.mapping.docs[name]
+  if (record.mapping.docs[name]) return docLink(record.mapping.docs[name])
   const task = record.tasks.find(task => task.path === name || task.reports.some(report => report.path === name))
+  const archived = task && record.mapping.archivedTasks?.[task.key]
+  if (archived?.id) return docLink(archived.id)
   if (task && record.mapping.tasks[task.key]) return 'mention://issue/' + record.mapping.tasks[task.key].id
   return null
 }
@@ -311,6 +351,17 @@ function attachmentUrl({ id, url }) {
 }
 
 export function finalDocuments(root, record, attachments) {
+  const { references, blockers } = migratedReferences(root, record, attachments)
+  const documents = record.docs.map(doc => {
+    const previous = previousDocBody(root, record, doc, true)
+    const { resolve, check, complete } = references()
+    const final = check(complete(docBody(record, doc, resolve(doc))), doc)
+    return { path: doc.path, previous, final }
+  })
+  return { documents, blockers: [...blockers] }
+}
+
+function migratedReferences(root, record, attachments) {
   const removed = new Map(Object.entries(record.changes).filter(([, change]) => change.after === null))
   const skills = new Map(record.skills.map(skill => [skill.path, skill]))
   const known = new Map()
@@ -340,34 +391,39 @@ export function finalDocuments(root, record, attachments) {
     known.set(name, target)
     return target
   }
-  const documents = record.docs.map(doc => {
-    const previous = previousDocBody(root, record, doc, true)
+  const references = () => {
     const locators = new Map()
-    const links = docLinkDestinations(doc.text)
-    const relativeTargets = new Set([...(links ?? [])].map(raw => relativeLink(doc.path, raw)))
-    const body = docBody(record, doc, (name, raw) => {
-      const migrated = migratedDocLink(record, name)
-      if (migrated) return migrated
-      if (!removed.has(name)) return originLink(root, record, name, raw)
-      if (!relativeTargets.has(name)) return null
-      const target = targetFor(name)
-      if (!target) return null
-      const anchor = 'psycho-frame-ref-' + sha256(name).slice(0, 12)
-      locators.set(name, { ...target, anchor })
-      return target.url ?? '#' + anchor
-    })
-    const final = locators.size ? body.trimEnd() + '\n\n## 迁移引用\n' + [...locators].map(([name, target]) =>
+    const resolve = (doc, ownLink = () => null) => {
+      const links = docLinkDestinations(doc.text)
+      const relativeTargets = new Set([...(links ?? [])].map(raw => relativeLink(doc.path, raw)))
+      return (name, raw) => {
+        const migrated = ownLink(name) ?? migratedDocLink(record, name)
+        if (migrated) return migrated
+        if (attachments.get(name)?.doc) return docLink(attachments.get(name).doc)
+        if (!removed.has(name)) return originLink(root, record, name, raw)
+        if (!relativeTargets.has(name)) return null
+        const target = targetFor(name)
+        if (!target) return null
+        const anchor = 'psycho-frame-ref-' + sha256(name).slice(0, 12)
+        locators.set(name, { ...target, anchor })
+        return target.url ?? '#' + anchor
+      }
+    }
+    const check = (body, doc) => {
+      const destinations = docLinkDestinations(body)
+      if (!destinations) blockers.add('Docs 链接无法完整检查：' + doc.path)
+      for (const raw of destinations ?? []) {
+        const name = relativeLink(doc.path, raw)
+        if (removed.has(name)) blockers.add('Docs 仍引用拟删除路径：' + doc.path + ' → ' + name)
+      }
+      return body
+    }
+    const complete = body => locators.size ? body.trimEnd() + '\n\n## 迁移引用\n' + [...locators].map(([name, target]) =>
       '\n### ' + target.anchor + '\n\n' + JSON.stringify(name) + '\n\n~~~sh\n' + target.command + '\n~~~\n' +
       (target.detail ? '\nSkill 文件 ' + JSON.stringify(target.detail) + '\n' : '')).join('') : body
-    const destinations = docLinkDestinations(final)
-    if (!destinations) blockers.add('Docs 链接无法完整检查：' + doc.path)
-    for (const raw of destinations ?? []) {
-      const name = relativeLink(doc.path, raw)
-      if (removed.has(name)) blockers.add('Docs 仍引用拟删除路径：' + doc.path + ' → ' + name)
-    }
-    return { path: doc.path, previous, final }
-  })
-  return { documents, blockers: [...blockers] }
+    return { resolve, check, complete }
+  }
+  return { references, blockers }
 }
 
 function isLegacyListWrite(target, row, staged, final) {
@@ -410,7 +466,116 @@ export function finalizeDoc(target, scratch, find, id, { path: name, final, prev
   if (after?.id !== id || !matchesDocBody(after.content, final)) throw conflict()
 }
 
+function stageArchiveDocs(record, target, folderFor, write, read, save, attachments) {
+  const tasks = record.tasks.filter(task => isArchived(record, task))
+  if (!tasks.length) return []
+  record.mapping.archivedTasks ??= {}
+  return tasks.map(task => {
+    const staged = sourceMarker(record, 'archive', task.key)
+    const folder = folderFor(archiveFolder)
+    const title = task.key
+    const find = documentReader(target, folder, title)
+    const row = find() ?? readAfterWrite(find, () => write(['create', '--folder', folder, '--title', title], staged), task.key)
+    const existing = Object.hasOwn(record.mapping.archivedTasks, task.key) ? record.mapping.archivedTasks[task.key] : null
+    if ((existing && existing.id !== row.id) || !row.content?.includes(staged)) throw new Error('归档 Docs 源标识冲突：' + task.key)
+    const mapping = record.mapping.archivedTasks[task.key] = { id: row.id, attachments: existing?.attachments ?? {} }
+    save()
+    for (const entry of task.attachments) {
+      const files = folderFor(archiveFolder + '/附件')
+      const register = (title, body) => {
+        const find = documentReader(target, files, title)
+        const row = find() ?? readAfterWrite(find, () => write(['create', '--folder', files, '--title', title], body), title)
+        if (!matchesDocBody(row.content, body)) throw new Error('归档附件 Docs 正文冲突：' + title)
+        return row
+      }
+      const doc = archiveAttachment(register, target.getDoc, task.key, entry, decode(read(entry.path)))
+      if (mapping.attachments[entry.path] && mapping.attachments[entry.path] !== doc) {
+        throw new Error('归档附件 Docs ID 发生变化：' + entry.path)
+      }
+      mapping.attachments[entry.path] = doc
+      attachments.set(entry.path, { doc })
+      save()
+    }
+    return { task, find, staged, mapping }
+  })
+}
+
+function finalizeIssue(root, record, target, scratch, task, body, save) {
+  const mapping = record.mapping.tasks[task.key]
+  const get = () => target.call('issue', 'get', mapping.id)
+  const row = get()
+  const conflict = () => new Error('Issue 正文回读不一致：' + task.key)
+  const final = body.trimEnd()
+  const verify = (row, expected) => row.id === mapping.id && row.workspace_id === target.workspace &&
+    row.project_id === target.project && row.title === task.title && row.status === task.mappedStatus && !row.assignee_id &&
+    typeof row.description === 'string' && verifyTaskBody(row.description, expected, task.attachments)
+  const finalIds = verify(row, final)
+  const hasAttachments = ids => Object.values(mapping.attachments).every(id => ids.has(id))
+  if (finalIds && hasAttachments(finalIds)) return
+  const staged = taskBody(root, record, task).trimEnd()
+  const ids = verify(row, staged)
+  if (!ids || !hasAttachments(ids)) throw conflict()
+  const next = final + row.description.slice(staged.length)
+  const oldFile = path.join(scratch, 'issue-before.md')
+  const newFile = path.join(scratch, 'issue-after.md')
+  atomicWrite(oldFile, row.description)
+  atomicWrite(newFile, next)
+  record.finalIssueBodies ??= {}
+  record.finalIssueBodies[task.key] = { length: final.length, sha256: sha256(final) }
+  save()
+  target.call('issue', 'edit-description', row.id, '--old-file', oldFile, '--new-file', newFile)
+  const after = get()
+  if (after.description !== next || !verify(after, final)) throw conflict()
+}
+
+function finalizeArchiveMode(root, record, target, scratch, archives, attachments, save) {
+  const archiveByKey = new Map(archives.map(archive => [archive.task.key, archive]))
+  const { references, blockers } = migratedReferences(root, record, attachments)
+  const bodies = record.tasks.map(task => {
+    const archive = archiveByKey.get(task.key)
+    const ownAttachment = (archive?.mapping ?? record.mapping.tasks[task.key]).attachments
+    const ownLink = name => {
+      const id = ownAttachment[name]
+      if (id) {
+        if (archive) return docLink(id)
+        const attachment = attachments.get(name)
+        if (attachment?.id === id) return attachment.url
+        return 'attachment://' + id
+      }
+      const i = task.reports.findIndex(report => report.path === name)
+      return i < 0 ? null : '#历史报告-' + (i + 1)
+    }
+    const { resolve, check, complete } = references()
+    const render = source => check(markdownLinks(source.path, source.text, resolve(source, ownLink)), source)
+    let body = taskBody(root, record, task, render)
+    if (archive) {
+      body = archive.staged + '\n\n' + body
+      if (task.attachments.length) {
+        body += '\n\n## 归档附件\n\n' + task.attachments.map(({ path: name }) => {
+          const id = ownAttachment[name]
+          return '- [附件清单](' + docLink(id) + ') ' + JSON.stringify(name) +
+            '\n\n  ~~~sh\n  psycho-frame workflow archive-download ' + id + ' --workspace ' + record.workspace +
+            ' --output <path>\n  ~~~'
+        }).join('\n\n')
+      }
+    }
+    return { task, archive, body: complete(body) }
+  })
+  if (blockers.size) throw new Error([...blockers].join('\n'))
+  for (const { task, archive, body } of bodies) {
+    if (archive) {
+      finalizeDoc(target, scratch, archive.find, archive.mapping.id,
+        { path: task.path, final: body, previous: archive.staged }, () => archive.staged)
+    } else {
+      finalizeIssue(root, record, target, scratch, task, body, save)
+    }
+  }
+}
+
 export function migratePlatform(root, record, target, read, scratch, save) {
+  const known = record.archiveDone && record.tasks.length ? issueRows(target) : null
+  const conflicts = archiveBlockers(record, target, known)
+  if (conflicts.length) throw new Error(conflicts.join('\n'))
   const namespace = namespaceFor(record)
   const findFolder = folderReader(target, target.folder, namespace)
   const top = findFolder() ?? readAfterWrite(findFolder, () => target.call('doc', 'folder', 'create',
@@ -443,10 +608,13 @@ export function migratePlatform(root, record, target, read, scratch, save) {
     save()
   }
 
-  const attachments = importTasks(root, record, target, read, scratch, save)
+  const attachments = importTasks(root, record, target, read, scratch, save,
+    known ?? (record.tasks.length ? issueRows(target) : []))
+  const archives = stageArchiveDocs(record, target, folderFor, write, read, save, attachments)
   importSkills(record, target, scratch, save)
   const { documents, blockers } = finalDocuments(root, record, attachments)
   if (blockers.length) throw new Error(blockers.join('\n'))
+  if (record.archiveDone) finalizeArchiveMode(root, record, target, scratch, archives, attachments, save)
   for (const [i, doc] of inputs.entries()) {
     finalizeDoc(target, scratch, findDoc(doc), record.mapping.docs[doc.path], documents[i],
       () => previousDocBody(root, record, doc, false))
@@ -461,6 +629,8 @@ export function migratePlatform(root, record, target, read, scratch, save) {
     '使用 Issue 记录需求、过程和验证。通过下方 Docs 与 Skills 读取规划、工程化、知识维护和 PR 规则。',
     '', '## 旧工作模式及验证入口', '', '~~~json', json(config).trimEnd(), '~~~', '',
     '## 任务', ...Object.entries(record.mapping.tasks).map(([key, row]) => '- [' + key + ' · ' + row.key + '](mention://issue/' + row.id + ')'),
+    ...(record.archiveDone ? ['', '## 归档任务',
+      ...Object.entries(record.mapping.archivedTasks ?? {}).map(([key, row]) => '- [' + key + '](' + docLink(row.id) + ')')] : []),
     '', '## 知识', ...Object.entries(record.mapping.docs).map(([name, id]) => '- [' + name + '](mention://doc/' + id + ')'),
     '', '## Skills', ...Object.keys(record.mapping.skills).map(name => '- \`' + skillName(record, name) + '\`'),
     '', '## Git', '源分支 \`' + record.branch + '\` · \`' + record.head + '\`',
