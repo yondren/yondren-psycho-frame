@@ -27,7 +27,7 @@ function checkedPath(root, rel) {
   return current
 }
 
-function snapshot(root, rel) {
+export function snapshot(root, rel) {
   const file = checkedPath(root, rel)
   const stat = fs.lstatSync(file, { throwIfNoEntry: false })
   if (!stat) return null
@@ -35,7 +35,7 @@ function snapshot(root, rel) {
   return { data: fs.readFileSync(file).toString('base64'), mode: stat.mode & 0o777 }
 }
 
-function atomicWrite(file, data, mode = 0o600) {
+export function atomicWrite(file, data, mode = 0o600) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const temp = path.join(path.dirname(file), '.psycho-frame-' + randomUUID())
   try {
@@ -53,7 +53,7 @@ function restore(root, rel, value) {
   else if (fs.existsSync(file)) fs.unlinkSync(file)
 }
 
-function restoreExpected(root, rel, current, desired) {
+export function restoreExpected(root, rel, current, desired) {
   const actual = snapshot(root, rel)
   if (isDeepStrictEqual(actual, desired)) return
   if (!isDeepStrictEqual(actual, current)) throw new Error('文件在操作中被修改 ' + rel)
@@ -150,7 +150,14 @@ function scaffoldChanges(root, options, cfg, to, read, update, blockers) {
     .filter(line => line && !line.startsWith('#') && !ignore.split(/\r?\n/).includes(line))
   if (missing.length) update('.gitignore', [ignore.trimEnd(), ...missing, ''].filter((line, index) => index > 0 || line).join('\n'))
   const config = JSON.parse(fs.readFileSync(path.join(template, configFile), 'utf8'))
-  cfg.budgets = { ...config.budgets, ...cfg.budgets }
+  const oldBudgets = oldRoot ? JSON.parse(fs.readFileSync(path.join(oldRoot, configFile), 'utf8')).budgets : {}
+  const budgets = { ...cfg.budgets }
+  for (const [name, budget] of Object.entries(config.budgets ?? {})) {
+    if (Object.hasOwn((oldBudgets ?? {}), name) && budgets[name] === oldBudgets[name] && !preserved.has(name)) {
+      budgets[name] = budget
+    }
+  }
+  cfg.budgets = { ...config.budgets, ...budgets }
   cfg.templateVersion = version
 }
 

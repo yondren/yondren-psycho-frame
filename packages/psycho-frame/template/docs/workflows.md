@@ -85,3 +85,9 @@ Multica 下 `cookbook new` 引导使用上述 Docs 入口。新 cookbook 依照�
 工作流在 PR 打开、重开、更新提交及编辑时运行。CI 使用事件里的 base/head 及 GitHub 合并结果。PR 标题为 `TEAM-123: 摘要`，范围内每个非合并提交包括一个匹配的 `Issue-Key: TEAM-123`。配置基线 push 检查新增非合并提交，每个提交可关联不同 Issue。squash 时最终提交需带 trailer。全零 before 从初始历史开始校验，常规 push 需要 fast-forward。合并提交进入凭据扫描。
 
 模式切换的 PR 和基线 push 同时检查旧任务 key、新 Issue trailer 和迁移决策。已启用 Multica 后，变更 repo、baseline 或前缀先经 local 过渡。CI 在当前文件、提交快照和受跟踪文件上复用文档、决策和凭据检查，使用 GitHub 只读权限。线上 Issue 归属与 PR 回链在 Multica 验证。
+
+
+## 完整迁移
+
+需要让 Multica 承接任务和知识，并清理当前仓库的骨架时，运行 `psycho-frame workflow migrate --detach --help`。
+完整迁移先预览，备份与平台回读通过后才清理。历史恢复从仓库外备份执行；需要新的 Local 工作流时用 `psycho-frame adopt`。

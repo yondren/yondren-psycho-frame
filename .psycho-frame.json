@@ -6,6 +6,10 @@
     "baseBranch": "main",
     "issuePrefix": "TRIT"
   },
+  "stackedReviewBase": {
+    "ref": "agent/mika/3fb38ec23ca0",
+    "sha": "4a978232bb1709cb698f5494bae14b163ed143b9"
+  },
   "decisionClasses": [
     "feature",
     "bug-fix",

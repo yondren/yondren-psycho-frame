@@ -23,6 +23,8 @@ pnpm verify:docs
 | 旧项目 | `npx yondren-psycho-frame adopt .` | 只增不改，不覆盖既有文件 |
 | 长期使用 | `pnpm add -D yondren-psycho-frame` | 门禁随 devDependency 升级 |
 
+[完整迁移至 Multica](docs/multica-detach.md)导入历史并清理骨架。
+
 ## 门禁：让腐化在提交前失败
 
 ```sh

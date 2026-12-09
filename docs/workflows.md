@@ -33,6 +33,8 @@ psycho-frame doctor --multica --issue <issue-uuid-or-key> \
 
 目标分支当前 SHA 必须包含在 checkout 中。资源显式 ref 须匹配分支名，未填 ref 时使用 GitHub 默认分支。`doctor --multica` 接受 `--json`。`destroy=on` 的 Multica 本地验证需要显式 `--base`，逐提交检查 Issue trailer、决策、凭据及本地矩阵。
 
+完整导入历史并清理仓库骨架见 [完整迁移至 Multica](multica-detach.md)。
+
 ## 从 0.6.0 切换
 
 1. 在干净的根 checkout 建迁移分支。从发布包解出 `package/template/` 作为旧模板。备好同版本的候选 CLI 依赖，有锁文件时由维护者更新并提交。
@@ -85,3 +87,6 @@ Multica 下 `cookbook new` 引导使用上述 Docs 入口。新 cookbook 依照�
 工作流在 PR 打开、重开、更新提交及编辑时运行。CI 使用事件里的 base/head 及 GitHub 合并结果。PR 标题为 `TEAM-123: 摘要`，范围内每个非合并提交包括一个匹配的 `Issue-Key: TEAM-123`。配置基线 push 检查新增非合并提交，每个提交可关联不同 Issue。squash 时最终提交需带 trailer。全零 before 从初始历史开始校验，常规 push 需要 fast-forward。合并提交进入凭据扫描。
 
 模式切换的 PR 和基线 push 同时检查旧任务 key、新 Issue trailer 和迁移决策。已启用 Multica 后，变更 repo、baseline 或前缀先经 local 过渡。CI 在当前文件、提交快照和受跟踪文件上复用文档、决策和凭据检查，使用 GitHub 只读权限。线上 Issue 归属与 PR 回链在 Multica 验证。
+
+
+堆叠 PR 可通过根配置 `stackedReviewBase` 的 `ref` 和完整 `sha` 临时固定评审基线。事件中的 base 必须精确匹配，base 与 head 的 Multica 配置一致，且 head 包含该提交。正式集成分支仍由 `workflow.baseBranch` 定义。
