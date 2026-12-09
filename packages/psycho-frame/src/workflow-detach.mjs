@@ -33,7 +33,7 @@ function plan(root, values) {
   const result = inventory(root, values, target)
   const histories = Object.fromEntries(result.docs.map(({ path: name }) =>
     [name, git(root, ['--literal-pathspecs', 'log', '--format=%H %aI', 'HEAD', '--', name])]))
-  const record = { schemaVersion: 1, ...result, histories }
+  const record = { schemaVersion: 1, ...result, histories, ...(values['archive-done'] ? { archiveDone: true } : {}) }
   const id = sha256(json(record))
   return { record: { ...record, id }, target }
 }
@@ -109,8 +109,9 @@ export function detachWorkflow(root, values) {
         checkout.branch !== record.branch || !isDeepStrictEqual(checkout.refs, record.refs)))) {
       throw new Error('源仓库、分支或 Git 引用已有变更')
     }
-    if (values.apply && ['workspace', 'project', 'folder'].some(key => values[key] !== record[key])) {
-      throw new Error('应用参数中的目标与备份不同')
+    if (values.apply && (['workspace', 'project', 'folder'].some(key => values[key] !== record[key]) ||
+        Boolean(values['archive-done']) !== Boolean(record.archiveDone))) {
+      throw new Error('应用参数中的目标或归档模式与备份不同')
     }
     const save = () => {
       atomicWrite(path.join(dir, 'migration.json'), json(record))

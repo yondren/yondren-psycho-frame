@@ -20,7 +20,7 @@ if (command === 'create' && state.fail === 'issue create before write' && resour
   fail()
 } else if (resource === 'project' && command === 'workflow') {
   emit({ project_id: state.project, workflow: { steps: ['todo', 'in_progress', 'blocked', 'backlog', 'done']
-    .map(status_key => ({ status_key, handler: { type: status_key === 'in_progress' ? 'agent' : 'none' } })) } })
+    .map(status_key => ({ status_key, handler: { type: state.activeStatuses || status_key === 'in_progress' ? 'agent' : 'none' } })) } })
 } else if (resource === 'project') {
   emit({ id: state.project, workspace_id: state.workspace })
 } else if (resource === 'doc' && command === 'folder') {
@@ -111,6 +111,20 @@ if (command === 'create' && state.fail === 'issue create before write' && resour
       row.status = value('--status')
       save()
       emit(row)
+    }
+  } else if (command === 'edit-description') {
+    const old = content('--old-file')
+    if (row.description !== old) fail()
+    else {
+      row.description = content('--new-file')
+      if (state.fail === 'issue edit after write') {
+        delete state.fail
+        save()
+        fail()
+      } else {
+        save()
+        emit(row)
+      }
     }
   } else fail()
 } else if (resource === 'attachment' && command === 'download') {
