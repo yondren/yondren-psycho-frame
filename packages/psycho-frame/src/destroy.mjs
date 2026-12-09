@@ -289,7 +289,8 @@ export function ciGate(root, { base, event, eventFile } = {}) {
   const commits = commitsSince(root, bootstrap ? null : identity.resolved.mergeBaseSha, identity.resolved.headSha)
   if (multica) errors.push(...issueTrailerErrors(root, commits, multica, range.issueKey))
   if (!multica || transition) {
-    const cards = readTaskCards(root).filter(c => ['IN_PROGRESS', 'DONE'].includes(c.status))
+    const cards = [...readTaskCards(root), ...readTaskCards(root, { archived: true })]
+      .filter(c => ['IN_PROGRESS', 'DONE'].includes(c.status))
     for (const commit of commits) {
       const message = commit.subject + '\n' + commit.body
       if (!cards.some(c => new RegExp('(?:^|[^a-z0-9-])' + c.key + '(?:$|[^a-z0-9-])').test(message))) {

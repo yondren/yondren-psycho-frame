@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { execFileSync } from 'node:child_process'
+import { taskReport } from './task-report.mjs'
 
 export const WORKTREE_DIR = '.worktrees'
 export const TASK_KEY_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/
@@ -70,8 +71,9 @@ export function currentBranch(root) {
 }
 
 /** 任务卡：tasks/yyyy-mm-dd-<task_key>.md，返回 [{ file, key, status, text }]（相对根的路径）。 */
-export function readTaskCards(root) {
-  const dir = path.join(root, 'tasks')
+export function readTaskCards(root, { archived = false } = {}) {
+  const relativeDir = archived ? 'tasks/archived' : 'tasks'
+  const dir = path.join(root, relativeDir)
   if (!fs.existsSync(dir)) return []
   const cards = []
   for (const name of fs.readdirSync(dir).sort()) {
@@ -79,13 +81,13 @@ export function readTaskCards(root) {
     if (m === null) continue
     const text = fs.readFileSync(path.join(dir, name), 'utf8')
     const field = key => new RegExp(`^- ${key}: (.+)$`, 'm').exec(text)?.[1]?.trim()
-    cards.push({ file: `tasks/${name}`, key: m[2], status: field('status') ?? null, text })
+    cards.push({ file: `${relativeDir}/${name}`, key: m[2], status: field('status') ?? null, text })
   }
   return cards
 }
 
 export function findTaskCard(root, key) {
-  return readTaskCards(root).find(c => c.key === key) ?? null
+  return [...readTaskCards(root), ...readTaskCards(root, { archived: true })].find(c => c.key === key) ?? null
 }
 
 /** 某 worktree 解析后的 core.hooksPath（相对值按其根解析）；未设置返回 null。 */
@@ -323,7 +325,7 @@ function prepareHooks(root, worktreePath, key) {
 }
 
 function taskStateError(root, key) {
-  const cards = readTaskCards(root).filter(c => c.key === key)
+  const cards = [...readTaskCards(root), ...readTaskCards(root, { archived: true })].filter(c => c.key === key)
   if (cards.length > 1) return '同一 task_key 存在多张卡片，请先消除歧义'
   if (cards.length && cards[0].status !== 'IN_PROGRESS') {
     return '任务 ' + key + ' 状态为 ' + cards[0].status + '；start 不隐式重开任务，请使用新 key 或先明确恢复任务状态'
@@ -377,14 +379,16 @@ export function startTask({ root, key, base, title = key,
       fs.writeFileSync(path.join(worktreePath, original?.file ?? cardRel),
         original?.text ?? TASK_CARD_SKELETON({ key, title: title.replace(/[\r\n]+/g, ' '), date }))
     }
-    const reportRel = 'reports/' + key + '.md'
+    const card = findTaskCard(worktreePath, key)
+    const report = taskReport(card.file, card.text)
+    if (!report.target) return fail('任务报告链接不合法，请修复后重试')
+    const reportRel = report.target
     if (!fs.existsSync(path.join(worktreePath, reportRel))) {
+      if (reportRel !== 'reports/' + key + '.md') return fail('任务指定的报告缺失')
       fs.mkdirSync(path.join(worktreePath, 'reports'), { recursive: true })
       fs.writeFileSync(path.join(worktreePath, reportRel), REPORT_SKELETON(key))
     }
     if (!fs.statSync(path.join(worktreePath, reportRel)).isFile()) return fail('报告目标不是普通文件')
-    const card = findTaskCard(worktreePath, key)
-    if (!card?.text.includes('](../reports/' + key + '.md)')) return fail('任务报告链接不合法，请修复后重试')
     stdout('[ok] ' + WORKTREE_DIR + '/' + key + '；hooks 转发至原来源，隔离目录：' + hooksDir)
     stdout('下一步：cd ' + WORKTREE_DIR + '/' + key + '；补齐任务范围，提交含 ' + key)
     return { ok: true, exitCode: 0, worktree: worktreePath, branch: key,

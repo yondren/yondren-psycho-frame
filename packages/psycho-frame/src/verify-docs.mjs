@@ -6,6 +6,7 @@ import { workflowOf } from './workflow.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { readConfig, validateWorkMode } from './work-mode.mjs'
+import { taskReport } from './task-report.mjs'
 
 const LIFECYCLES = ['proposed', 'implemented', 'rejected', 'archived']
 const DEFAULT_DECISION_CLASSES = ['feature', 'bug-fix', 'simplification', 'architecture', 'process', 'testing']
@@ -334,22 +335,12 @@ export function verifyDocs(root) {
 
   // ---------- 3) 任务头字段 ----------
 
-  /** report 头字段必须是 [reports/<task_key>.md](../reports/<task_key>.md) 链接（目标存在性由第 1 组校验）。 */
-  function expectReportLink(f, key) {
+  function expectReportLink(f) {
     const rp = rel(f)
-    const raw = /^- report: (.+)$/m.exec(read(f))?.[1]?.trim()
-    if (raw === undefined) {
-      errors.push(`${rp}: 缺少头字段 - report:`)
-      return
-    }
-    const m = /^\[[^\]]*\]\(([^)\s]+)\)$/.exec(raw)
-    if (m === null) {
-      errors.push(`${rp}: report 必须为 [reports/${key}.md](../reports/${key}.md) 形式的链接`)
-      return
-    }
-    const target = rel(path.resolve(path.dirname(f), m[1]))
-    if (target !== `reports/${key}.md`) {
-      errors.push(`${rp}: report 必须指向 reports/${key}.md（现为 ${target}）`)
+    const report = taskReport(rp, read(f))
+    if (report.error) errors.push(`${rp}: ${report.error}`)
+    else if (report.target && !fs.statSync(path.join(root, report.target), { throwIfNoEntry: false })?.isFile()) {
+      errors.push(`${rp}: report 缺失 ${report.target}`)
     }
   }
 
@@ -357,9 +348,11 @@ export function verifyDocs(root) {
     const rp = rel(f)
     if (isIgnored(f)) continue
     const segs = rp.split('/')
-    if (segs[0] !== 'tasks' || segs.length !== 2) continue
-    if (ROOT_ALLOWLIST.has(segs[1])) continue
-    const fm = /^(\d{4}-\d{2}-\d{2})-(.+)\.md$/.exec(segs[1])
+    const archived = segs.length === 3 && segs[1] === 'archived'
+    if (segs[0] !== 'tasks' || (segs.length !== 2 && !archived)) continue
+    const filename = segs.at(-1)
+    if (ROOT_ALLOWLIST.has(filename)) continue
+    const fm = /^(\d{4}-\d{2}-\d{2})-(.+)\.md$/.exec(filename)
     if (fm === null || !validDate(fm[1])) {
       errors.push(`${rp}: 任务文件名必须为 yyyy-mm-dd-task_key.md（日期有效）`)
       continue
@@ -377,9 +370,10 @@ export function verifyDocs(root) {
     else if (taskKey !== key) errors.push(`${rp}: task_key "${taskKey}" 与文件名后缀 "${key}" 不一致`)
     if (status === undefined) errors.push(`${rp}: 缺少头字段 - status:`)
     else if (!taskStatuses.includes(status)) errors.push(`${rp}: status "${status}" 不在 {${taskStatuses.join(', ')}}`)
+    if (archived && status !== 'DONE') errors.push(`${rp}: 归档任务的状态必须为 DONE`)
     if (field('created') === undefined) errors.push(`${rp}: 缺少头字段 - created:`)
     if (field('updated') === undefined) errors.push(`${rp}: 缺少头字段 - updated:`)
-    expectReportLink(f, key)
+    expectReportLink(f)
   }
 
   // ---------- 4) 字数预算（配置提供 budgets 才启用；清单内文件缺失即失败） ----------
