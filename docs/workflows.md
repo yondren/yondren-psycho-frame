@@ -37,7 +37,7 @@ psycho-frame doctor --multica --issue <issue-uuid-or-key> \
 
 ## 仓库内整理
 
-在旧项目的根 checkout 运行离线预览。只有 `DONE` 任务及其同编号报告进入 `tasks/archived/` 和 `reports/archived/`。任务文件名、编号、正文和报告附件保留，Markdown 链接随路径更新。归档任务仍可按任务编号查找，原编号不得重用。进行中的 tasks 和 worktree 可继续开工。
+在旧项目的根 checkout 运行离线预览。`DONE` 任务进入 `tasks/archived/`，其报告进入 `reports/archived/`。接受旧式仓库相对裸路径和卡片相对 Markdown 链接。共享报告仅移动一次，若仍为未完成任务所引用则保留在原处。明确记录报告豁免的卡片保留原说明，缺失报告且无豁免会阻止整理。任务文件名、编号、正文和报告附件保留，Markdown 链接随路径更新。归档任务仍可按任务编号查找，原编号不得重用。进行中的 tasks 和 worktree 可继续开工。
 
 ```sh
 psycho-frame workflow tidy --dry-run --json
@@ -51,7 +51,7 @@ psycho-frame workflow tidy --dry-run --json \
   --retire-prompt .agents/skills/author-cookbook/SKILL.md
 ```
 
-预览中的 `tasks` 列出归档源、目标与编号，`prompts` 列出清理判断，`changes` 列出文件级改动。确认后使用同一组参数，将 `--dry-run` 替换成 `--apply <id>`，其中 ID 来自预览。计划绑定当前提交及变更文件摘要。目标冲突、无法安全改写的 Markdown 链接和失效计划都会停止执行。复查 `verify` 后提交 Git。重复预览返回零改动时，应用返回 `unchanged`。命令只访问本地文件和 Git，退出码 0 表示成功、1 表示执行或预览阻塞、2 表示参数错误。
+预览中的 `tasks` 列出归档源、目标、编号及原报告豁免说明，`prompts` 列出清理判断，`changes` 列出文件级改动。确认后使用同一组参数，将 `--dry-run` 替换成 `--apply <id>`，其中 ID 来自预览。计划绑定当前提交及变更文件摘要。目标冲突、无法安全改写的 Markdown 链接和失效计划都会停止执行。复查 `verify` 后提交 Git。重复预览返回零改动时，应用返回 `unchanged`。命令只访问本地文件和 Git，退出码 0 表示成功、1 表示执行或预览阻塞、2 表示参数错误。
 
 ## 从 0.6.0 切换
 

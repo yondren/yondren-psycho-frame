@@ -131,3 +131,42 @@ test('tidy rejects stale plans and destination conflicts, keeps referenced and c
   assert.equal(read(done), original)
   assert.equal(invoke(['--dry-run', '--retire-prompt', retired], 2).phase, 'arguments')
 })
+
+test('legacy shared and differently named reports are archived once, exemptions survive, missing reports block writes', t => {
+  const { root, invoke, read, run } = fixture(t)
+  const card = (key, field, status = 'DONE') => {
+    const name = 'tasks/2026-01-01-' + key + '.md'
+    write(root, name, taskText({ key, status }).replace('[reports/sample.md](../reports/sample.md)', field))
+    return name
+  }
+  const bare = card('bare', 'reports/combined.md')
+  const linked = card('linked', '[共享报告](../reports/combined.md)')
+  const exempt = card('exempt', '微小改动，豁免执行报告')
+  const sharedWithActive = card('shared-active', 'reports/active.md')
+  const missing = card('missing', 'reports/missing.md')
+  write(root, 'reports/combined.md', '# Combined\n\n[Attachment](finished/evidence%20%281%29.bin)\n')
+  const blocked = invoke(['--dry-run'], 1)
+  assert.ok(blocked.blockers.some(message => message.includes(missing)))
+  const before = gitIn(root, 'status', '--porcelain=v1')
+  invoke(['--apply', blocked.id], 1)
+  assert.equal(gitIn(root, 'status', '--porcelain=v1'), before)
+  assert.equal(read(bare).includes('reports/combined.md'), true)
+  fs.unlinkSync(path.join(root, missing))
+  const preview = invoke(['--dry-run'])
+  assert.equal(preview.changes.filter(row => row.path === 'reports/archived/combined.md').length, 1)
+  assert.equal(preview.tasks.find(row => row.key === 'exempt').exemption, '微小改动，豁免执行报告')
+  assert.equal(invoke(['--apply', preview.id]).phase, 'complete')
+  for (const source of [bare, linked]) {
+    const archived = 'tasks/archived/' + path.basename(source)
+    assert.match(read(archived), /\(\.\.\/\.\.\/reports\/archived\/combined\.md\)/)
+  }
+  assert.match(read('tasks/archived/' + path.basename(exempt)), /- report: 微小改动，豁免执行报告/)
+  assert.match(read('tasks/archived/' + path.basename(sharedWithActive)), /\(\.\.\/\.\.\/reports\/active\.md\)/)
+  assert.ok(fs.existsSync(path.join(root, 'reports/active.md')))
+  assert.match(read('reports/archived/combined.md'), /\(\.\.\/finished\/evidence%20%281%29\.bin\)/)
+  const gate = run(['verify', '--json'])
+  assert.equal(gate.status, 0, gate.stdout + gate.stderr)
+  const repeat = invoke(['--dry-run'])
+  assert.equal(repeat.changes.length, 0)
+  assert.equal(invoke(['--apply', repeat.id]).phase, 'unchanged')
+})

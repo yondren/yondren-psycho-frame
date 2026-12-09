@@ -9,6 +9,7 @@ import { snapshot, restoreExpected } from './workflow-migrate.mjs'
 import { json, sha256, decode, describe } from './workflow-detach-backup.mjs'
 import { docLinkDestinations } from './workflow-detach-docs.mjs'
 import MarkdownIt from './vendor/markdown-it.cjs'
+import { taskReport } from './task-report.mjs'
 
 const markdown = new MarkdownIt({ html: true, maxNesting: 100 })
 const posix = path.posix
@@ -145,6 +146,8 @@ function plan(root, values) {
   const blockers = []
   const cards = readTaskCards(root)
   const archived = readTaskCards(root, { archived: true })
+  const reports = new Map([...cards, ...archived].map(card => [card.file, taskReport(card.file, card.text)]))
+  const activeReports = new Set(cards.filter(card => card.status !== 'DONE').map(card => reports.get(card.file).target))
   const worktrees = listWorktrees(root)
   for (const card of cards.filter(card => card.status === 'DONE')) {
     const { key, file } = card
@@ -157,20 +160,21 @@ function plan(root, values) {
       blockers.push('已完成任务仍有 checkout：' + key)
       continue
     }
-    const report = 'reports/' + key + '.md'
-    const reportLink = /^- report: \[[^\]]+\]\(([^)]+)\)\s*$/m.exec(card.text)?.[1]
-    if (targetOf(file, reportLink) !== report || !read(report)) {
-      blockers.push('任务报告缺失或未指向原编号：' + file)
+    const report = reports.get(file)
+    if (report.error || (!report.exemption && (!report.target || !read(report.target)))) {
+      blockers.push('任务报告缺失或无有效豁免：' + file + (report.target ? ' → ' + report.target : ''))
       continue
     }
     const taskTarget = 'tasks/archived/' + posix.basename(file)
-    const reportTarget = 'reports/archived/' + posix.basename(report)
-    const entries = [{ source: file, target: taskTarget }, { source: report, target: reportTarget }]
+    const entries = [{ source: file, target: taskTarget }]
+    if (report.target && !report.target.startsWith('reports/archived/') && !activeReports.has(report.target)) {
+      entries.push({ source: report.target, target: 'reports/archived/' + report.target.slice('reports/'.length) })
+    }
     for (const { source, target } of entries) {
       if (read(target)) blockers.push('归档目标已经存在：' + target)
       moves.set(source, target)
     }
-    tasks.push({ key, entries })
+    tasks.push({ key, entries, ...(report.exemption ? { exemption: report.exemption } : {}) })
   }
   const markdownFiles = new Map()
   for (const name of [...new Set([...files, ...moves.keys()])].filter(name => /\.mdx?$/i.test(name))) {
@@ -199,6 +203,14 @@ function plan(root, values) {
     let next
     try { next = rewriteLinks(name, destination, body, moves) }
     catch (e) { blockers.push(e.message); continue }
+    const report = reports.get(name)
+    if (report?.bare && (destination !== name || moves.has(report.target))) {
+      const target = moves.get(report.target) ?? report.target
+      const relative = posix.relative(posix.dirname(destination), target).split('/')
+        .map(part => encodeURIComponent(part).replace(/[()]/g, c => '%' + c.charCodeAt(0).toString(16))).join('/')
+      const label = target.replace(/[\[\]]/g, char => '\\' + char)
+      next = next.replace(/^- report:[^\r\n]*$/m, () => '- report: [' + label + '](' + relative + ')')
+    }
     const after = { ...entry, data: Buffer.from(next).toString('base64') }
     if (destination !== name) {
       update(destination, read(destination), after, 'archive')

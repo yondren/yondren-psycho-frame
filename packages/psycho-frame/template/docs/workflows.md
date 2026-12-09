@@ -39,7 +39,7 @@ psycho-frame doctor --multica --issue <issue-uuid-or-key> \
 psycho-frame workflow tidy --dry-run --json
 ```
 
-在根 checkout 离线整理 DONE 任务。任务和报告进入 `tasks/archived/`、`reports/archived/`，原编号及附件保留，Markdown 链接随路径更新。可同时指定 `--from-template <旧发布包/template>` 与可重复的 `--retire-prompt <.agents/skills/name/SKILL.md>`，预览中仅清理经确认停用且内容与旧模板一致、没有其他目录文件或文档引用的技能。确认预览后用相同参数将 `--dry-run` 换成 `--apply <id>`。执行后用 verify 和 Git diff 核对归档，重复预览无改动。
+在根 checkout 离线整理 DONE 任务。任务和报告进入 `tasks/archived/`、`reports/archived/`，原编号及附件保留，Markdown 链接随路径更新。旧式裸路径、异名与共享报告均受支持，共享报告只归档一次，若有未完成任务使用则保留原处。明确豁免的说明保留，缺失报告且无豁免会阻止整理。可同时指定 `--from-template <旧发布包/template>` 与可重复的 `--retire-prompt <.agents/skills/name/SKILL.md>`，预览中仅清理经确认停用且内容与旧模板一致、没有其他目录文件或文档引用的技能。确认预览后用相同参数将 `--dry-run` 换成 `--apply <id>`。执行后用 verify 和 Git diff 核对归档，重复预览无改动。
 
 ## 从 0.6.0 切换
 
