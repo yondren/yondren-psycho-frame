@@ -53,6 +53,13 @@ psycho-frame workflow tidy --dry-run --json \
 
 预览中的 `tasks` 列出归档源、目标、编号及原报告豁免说明，`prompts` 列出清理判断，`changes` 列出文件级改动。确认后使用同一组参数，将 `--dry-run` 替换成 `--apply <id>`，其中 ID 来自预览。计划绑定当前提交及变更文件摘要。目标冲突、无法安全改写的 Markdown 链接和失效计划都会停止执行。复查 `verify` 后提交 Git。重复预览返回零改动时，应用返回 `unchanged`。命令只访问本地文件和 Git，退出码 0 表示成功、1 表示执行或预览阻塞、2 表示参数错误。
 
+已经用 Multica 接单的项目可加 `--multica` 同步整理仓库指令。此选项离线检查根 `AGENTS.md`、其中链接的开发手册及技能。预览 `instructions` 给出路径、行号及段落差异。`rewrite` 是可直接应用的旧骨架文本，`review` 是需要人工判断的段落，例如混入发布约束的旧开工提醒。平台运行时管理块逐字节保留。用相同选项和预览 ID 应用：
+
+```sh
+psycho-frame workflow tidy --multica --dry-run --json
+psycho-frame workflow tidy --multica --apply <预览-ID> --json
+```
+
 ## 从 0.6.0 切换
 
 1. 在干净的根 checkout 建迁移分支。从发布包解出 `package/template/` 作为旧模板。备好同版本的候选 CLI 依赖，有锁文件时由维护者更新并提交。

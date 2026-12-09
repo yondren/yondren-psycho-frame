@@ -36,7 +36,7 @@ pnpm add -D yondren-psycho-frame          # 作为 devDependency，门禁随版�
 | `init [目录]` | 新项目脚手架，生成知识四层 + AGENTS.md + 配置 |
 | `adopt [目录]` | 旧项目采纳，add-only：已存在的文件跳过并报告 |
 | `workflow migrate --detach` | 导入旧任务、报告、知识及 Skills，验证私有备份和平台回读后清理骨架。完整参数、状态映射和历史恢复见 [完整迁移至 Multica](../../docs/multica-detach.md) |
-| `workflow tidy --dry-run` | 离线预览 DONE 任务、报告归档及停用提示词清理。按预览 ID 应用，保留原编号、附件和链接，兼容裸路径、异名、共享报告及明确的报告豁免。完整参数见 [仓库内整理](../../docs/workflows.md#仓库内整理) |
+| `workflow tidy --dry-run` | 离线预览 DONE 任务、报告归档及停用提示词清理。按预览 ID 应用，保留原编号、附件和链接，兼容裸路径、异名、共享报告及明确的报告豁免。可加 `--multica` 整理旧本地任务指令。完整参数见 [仓库内整理](../../docs/workflows.md#仓库内整理) |
 | `doctor [目录]` | 默认定位 Git 根，显式目录相对 cwd；结构漂移检查：必需文件、配置、脚本、骨架漂移（与模板不一致的骨架文件数与缺失数），以及领先集成分支的本地分支（未合流的任务分支） |
 | `help [命令]` | 无参数打印全量用法；带命令名打印该命令专属帮助；任意命令加 `--help` / `-h` 等价于 `help <命令>` |
 | `version` | 输出版本号（等价 `--version` / `-v`） |

@@ -100,7 +100,7 @@ export function runWorkflow(root, args) {
   const fullMigration = command === 'migrate' && rest.includes('--detach')
   try {
     if (command === 'tidy') {
-      values = parseOptions(rest, { json: boolean, 'dry-run': boolean, apply: string,
+      values = parseOptions(rest, { json: boolean, 'dry-run': boolean, apply: string, multica: boolean,
         'from-template': string, 'retire-prompt': { ...string, multiple: true } }).values
       if (Boolean(values['dry-run']) === Boolean(values.apply) || values.apply === '') {
         throw new Error('指定 --dry-run 或 --apply <id>')

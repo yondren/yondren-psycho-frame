@@ -258,7 +258,7 @@ CLI 自身升级：查询 npm registry；npm 全局安装自动升级到最新�
 退出码: 0（最新或成功）；1（--check 发现新版）；2（查询失败）
 `,
   workflow: `psycho-frame workflow show [--json]
-psycho-frame workflow tidy (--dry-run | --apply <id>) [--from-template <path>] [--retire-prompt <path>] [--json]
+psycho-frame workflow tidy (--dry-run | --apply <id>) [--multica] [--from-template <path>] [--retire-prompt <path>] [--json]
 psycho-frame workflow check --issue <UUID|key> [--workspace <UUID> --project <UUID> --remote <name>] [--json]
 psycho-frame workflow migrate --to local|multica --dry-run|--apply <id> [参数] [--json]
 psycho-frame workflow migrate --resume <id> | --rollback <id>
@@ -271,7 +271,7 @@ psycho-frame workflow knowledge read <path> [--workspace <UUID>]
 psycho-frame workflow knowledge create --folder <UUID> --title <title> --content-file <path> --issue <id>
 
 完整迁移先生成只读计划和备份，回读 Issue、Docs、Skills 后清理骨架。--keep、--remove 可重复。
-tidy 离线归档 DONE 任务及报告，兼容裸路径、共享报告与明确豁免，更新 Markdown 链接。--retire-prompt 可重复，只清理与指定旧版模板相同的已停用技能文件。
+tidy 离线归档 DONE 任务及报告，兼容裸路径、共享报告与明确豁免，更新 Markdown 链接。--multica 同时预览和清理旧骨架的本地任务指令。--retire-prompt 可重复，只清理与指定旧版模板相同的已停用技能文件。
 备份目录默认 ~/.psycho-frame-backups，须位于仓库之外。语法错误退出 2；执行失败或预览有阻塞退出 1。
 双模式 Multica 目标参数: --repo --base-branch --issue-prefix --workspace --project [--remote] [--issue]。
 迁移选项: --from-template <发布包 template/> --handoff <JSON> --keep <路径> --cli-package <版本|file:tarball> --add-repo-resource。

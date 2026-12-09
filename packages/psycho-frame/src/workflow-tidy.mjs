@@ -10,6 +10,7 @@ import { json, sha256, decode, describe } from './workflow-detach-backup.mjs'
 import { docLinkDestinations } from './workflow-detach-docs.mjs'
 import MarkdownIt from './vendor/markdown-it.cjs'
 import { taskReport } from './task-report.mjs'
+import { editOutsideRuntime, tidyInstructions } from './workflow-tidy-instructions.mjs'
 
 const markdown = new MarkdownIt({ html: true, maxNesting: 100 })
 const posix = path.posix
@@ -181,6 +182,32 @@ function plan(root, values) {
     const entry = read(name)
     if (entry) markdownFiles.set(name, decode(entry).toString('utf8'))
   }
+  const instructionFiles = new Set()
+  const findings = []
+  if (values.multica && markdownFiles.has('AGENTS.md')) {
+    const queue = ['AGENTS.md']
+    for (const name of queue) {
+      if (instructionFiles.has(name)) continue
+      instructionFiles.add(name)
+      try {
+        editOutsideRuntime(name, markdownFiles.get(name), content => {
+          for (const raw of docLinkDestinations(content) ?? []) {
+            const target = targetOf(name, raw)
+            if (markdownFiles.has(target) &&
+                (promptPath.test(target) || target === 'docs/development.md' || target === 'docs/cookbook/submit-pr.md')) {
+              queue.push(target)
+            }
+          }
+          return content
+        })
+      } catch (error) { blockers.push(error.message) }
+    }
+  }
+  const instructionBodies = new Map()
+  for (const name of instructionFiles) {
+    try { instructionBodies.set(name, tidyInstructions(name, markdownFiles.get(name), findings)) }
+    catch (error) { if (!blockers.includes(error.message)) blockers.push(error.message) }
+  }
   const prompts = promptCandidates(root, values, cfg, read)
   for (const prompt of prompts.filter(row => row.action === 'remove')) {
     const references = [...markdownFiles].filter(([name, body]) => name !== prompt.path &&
@@ -201,7 +228,13 @@ function plan(root, values) {
       continue
     }
     let next
-    try { next = rewriteLinks(name, destination, body, moves) }
+    const source = instructionBodies.get(name) ?? body
+    try {
+      const rewrite = part => rewriteLinks(name, destination, part, moves)
+      next = path.posix.basename(name) === 'AGENTS.md' || instructionFiles.has(name)
+        ? editOutsideRuntime(name, source, rewrite)
+        : rewrite(source)
+    }
     catch (e) { blockers.push(e.message); continue }
     const report = reports.get(name)
     if (report?.bare && (destination !== name || moves.has(report.target))) {
@@ -223,7 +256,7 @@ function plan(root, values) {
   const paths = [...changes].map(([name, { action, before, after }]) =>
     ({ path: name, action, before: describe(before), after: describe(after) }))
   const preview = { schemaVersion: 1, ok: blockers.length === 0, phase: 'preview', head, tasks, prompts,
-    blockers, changes: paths }
+    blockers, changes: paths, ...(values.multica ? { instructions: findings } : {}) }
   const id = sha256(json(preview))
   return { ...preview, id, operations: changes }
 }

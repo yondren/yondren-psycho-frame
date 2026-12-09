@@ -170,3 +170,57 @@ test('legacy shared and differently named reports are archived once, exemptions 
   assert.equal(repeat.changes.length, 0)
   assert.equal(invoke(['--apply', repeat.id]).phase, 'unchanged')
 })
+
+test('Multica tidy previews instruction edits, flags mixed project rules, and preserves managed content', t => {
+  const { root, invoke, read, done } = fixture(t)
+  const runtime = [
+    '<!-- BEGIN MULTICA-RUNTIME (auto-managed; do not edit) -->',
+    'Runtime instructions containing `task start` and [reference](' + done + ').',
+    '<!-- END MULTICA-RUNTIME -->',
+  ].join('\r\n') + '\r\n'
+  const skill = '.agents/skills/project-release/SKILL.md'
+  const status = '- 任务状态真源在 tasks/（Git 内），开工前先登记任务并置 `IN_PROGRESS`。'
+  const mixed = '- 运行 `psycho-frame task start`，发布前再跑 `pnpm verify:release`。'
+  const original = [
+    '# AGENTS.md', '', runtime.trimEnd(), '',
+    '文档分层与书写规则见 [docs/AGENTS.md](docs/AGENTS.md)；决策记录规则见 [decisions/README.md](decisions/README.md)；任务规则见 [tasks/README.md](tasks/README.md)。',
+    '', '## 任务与并行', status, mixed,
+    '- 提交信息必须包含 task_key；禁止 raw `--force` 推送，重写已推历史必须租约保护。',
+    '', '[开发工作流](docs/development.md)和[发布技能](' + skill + ')。', '',
+  ].join('\r\n')
+  write(root, 'AGENTS.md', original)
+  write(root, 'docs/development.md', [
+    '# 开发工作流', '', '1. 读架构地图。', '2. 按[任务规则](../tasks/README.md)登记任务并置 `IN_PROGRESS`。',
+    '3. 按[worktree 手册](cookbook/parallel-worktrees.md)隔离工作区。',
+    '4. 执行 `pnpm test`。', '5. 按[报告规则](../reports/README.md)记录实际结果，同步事实与决策。',
+    '6. 运行 `pnpm verify:docs`，提交信息包含 task_key，再更新任务状态。', '',
+  ].join('\n'))
+  write(root, skill, '# Release\n\n' + status + '\n' + mixed + '\n\n运行 `pnpm build`。\n')
+  assert.equal(invoke(['--dry-run']).instructions, undefined)
+  const preview = invoke(['--multica', '--dry-run'])
+  assert.equal(read('AGENTS.md'), original)
+  assert.ok(preview.instructions.some(row => row.path === skill && row.action === 'rewrite' && row.before === status))
+  assert.deepEqual(preview.instructions.filter(row => row.action === 'review').map(row => row.before), [mixed, mixed])
+  assert.ok(preview.instructions.every(row => !row.before.includes('Runtime instructions')))
+  assert.match(invoke(['--apply', preview.id], 1).error, /重新预览/)
+  assert.equal(invoke(['--multica', '--apply', preview.id]).phase, 'complete')
+  assert.ok(read('AGENTS.md').includes(runtime))
+  assert.ok(read('AGENTS.md').includes(mixed))
+  assert.ok(read('AGENTS.md').includes('租约保护'))
+  assert.ok(!read('AGENTS.md').includes('[tasks/README.md]'))
+  assert.ok(!read('AGENTS.md').includes(status))
+  assert.match(read('docs/development.md'), /回贴 Issue/)
+  assert.match(read('docs/development.md'), /pnpm test/)
+  assert.match(read(skill), /pnpm build/)
+  const repeat = invoke(['--multica', '--dry-run'])
+  assert.equal(repeat.changes.length, 0)
+  assert.equal(invoke(['--multica', '--apply', repeat.id]).phase, 'unchanged')
+})
+
+test('tidy blocks unmatched runtime markers before writing', t => {
+  const { root, invoke } = fixture(t)
+  write(root, 'AGENTS.md', '# AGENTS.md\n\n<!-- BEGIN MULTICA-RUNTIME -->\n')
+  const preview = invoke(['--multica', '--dry-run'], 1)
+  assert.match(preview.blockers.join('\n'), /Multica 管理块标记不成对/)
+  invoke(['--multica', '--apply', preview.id], 1)
+})
